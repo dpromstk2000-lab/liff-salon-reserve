@@ -1,0 +1,193 @@
+name: DPRO SALON independent owner DEMO R1
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/dpro-salon-owner-demo-r1.yml']
+  workflow_dispatch:
+permissions:
+  contents: write
+  pages: write
+concurrency:
+  group: dpro-salon-owner-demo-r1
+  cancel-in-progress: false
+jobs:
+  verify-and-publish:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install browser QA
+        run: |
+          python -m pip install playwright==1.51.0
+          python -m playwright install --with-deps chromium
+      - name: Generate isolated owner and verify before commit
+        shell: bash
+        run: |
+          set -euo pipefail
+          B="$RUNNER_TEMP/salon-demo"
+          mkdir -p "$B"
+          cat > "$B/mock.js" <<'DPRO_SALON_EOF_0'
+          // Independent demo model; no storage, network, or real identifiers.
+          const dateStr=d=>`${d.getUTCFullYear()}-${String(d.getUTCMonth()+1).padStart(2,'0')}-${String(d.getUTCDate()).padStart(2,'0')}`;
+          const parseDate=s=>new Date(s+'T00:00:00Z');
+          const addDays=(s,n)=>{const d=parseDate(s);d.setUTCDate(d.getUTCDate()+n);return dateStr(d)};
+          const addMonths=(s,n)=>{const d=parseDate(s),day=d.getUTCDate();d.setUTCDate(1);d.setUTCMonth(d.getUTCMonth()+n);const end=new Date(Date.UTC(d.getUTCFullYear(),d.getUTCMonth()+1,0)).getUTCDate();d.setUTCDate(Math.min(day,end));return dateStr(d)};
+          const today=()=>new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Tokyo',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
+          const validDate=s=>/^\d{4}-\d{2}-\d{2}$/.test(s)&&!isNaN(parseDate(s))&&dateStr(parseDate(s))===s;
+          const validTime=t=>/^(?:[01]\d|2[0-3]):(?:00|30)$/.test(t);
+          const fmtDate=s=>{const d=parseDate(s);return `${d.getUTCMonth()+1}月${d.getUTCDate()}日（${'日月火水木金土'[d.getUTCDay()]}）`};
+          const timeOf=v=>String(v||'').split('T')[1]?.slice(0,5)||'--:--';
+          const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+          function createSalon(base=today(), clock=()=>Date.now()){
+           let rows=[],staffs=[],settings={},closed=[],serial=0;
+           function reset(){staffs=[{id:1,name:'スタッフA'},{id:2,name:'スタッフB'},{id:3,name:'スタッフC'}];settings={open_time:'10:00',close_time:'19:00',regular_holidays:''};closed=[];serial=0;rows=[];for(const [off,time,staff] of [[0,'10:00','スタッフA'],[0,'11:00','スタッフB'],[0,'14:00','スタッフA'],[1,'10:30','スタッフC'],[1,'15:00','スタッフB'],[3,'13:00','スタッフA'],[6,'16:00','スタッフC'],[12,'11:00','スタッフB']]){const id=++serial;rows.push({id,start_datetime:`${addDays(base,off)}T${time}:00`,staff_name:staff,customer_name:`DEMO お客様${id}`,memo:'架空予約・カット',status:'confirmed',source:'店頭'})}}
+           const isClosed=(date)=>closed.some(x=>x.closed_date===date)||settings.regular_holidays.split(',').includes(String(parseDate(date).getUTCDay()));
+           const slots=()=>{const m=t=>Number(t.slice(0,2))*60+Number(t.slice(3));let out=[];for(let i=m(settings.open_time);i<m(settings.close_time);i+=30)out.push(`${String(Math.floor(i/60)).padStart(2,'0')}:${String(i%60).padStart(2,'0')}`);return out};
+           const list=date=>rows.filter(x=>x.start_datetime.slice(0,10)===date).sort((a,b)=>a.start_datetime.localeCompare(b.start_datetime));
+           const count=(start,end)=>rows.filter(x=>x.start_datetime.slice(0,10)>=start&&x.start_datetime.slice(0,10)<=end).length;
+           const nextBusiness=date=>{for(let i=1;i<=60;i++){const d=addDays(date,i);if(!isClosed(d))return d}return ''};
+           function add(p){const {date,time,name,staff,memo='',source='店頭'}=p;if(!validDate(date)||date<base||date>addMonths(base,2)||!validTime(time)||Date.parse(`${date}T${time}:00+09:00`)<=clock())throw Error('未来の30分予約枠を選択してください。');if(isClosed(date)||!slots().includes(time))throw Error('休業日または営業時間外です。');if(!name.trim()||name.length>80)throw Error('架空のお客様名を入力してください。');const occupied=list(date).filter(x=>timeOf(x.start_datetime)===time);const available=staffs.filter(s=>!occupied.some(x=>x.staff_name===s.name));const assigned=staff==='お任せ'?available[0]?.name:available.find(s=>s.name===staff)?.name;if(!assigned)throw Error('担当スタッフの予約枠が埋まっています。');const id=++serial;rows.push({id,start_datetime:`${date}T${time}:00`,staff_name:assigned,customer_name:name.trim(),memo:memo.slice(0,300),status:'confirmed',source});return id}
+           function remove(id){if(!rows.some(x=>x.id===Number(id)))throw Error('予約がありません。');rows=rows.filter(x=>x.id!==Number(id))}
+           function saveSettings(open,close,days){if(!validTime(open)||!validTime(close)||open>=close||!Array.isArray(days)||days.some(x=>!/^[0-6]$/.test(x))||new Set(days).size===7)throw Error('営業時間・定休日を確認してください。');settings={open_time:open,close_time:close,regular_holidays:[...new Set(days)].join(',')};}
+           function closeDay(date,reason){if(!validDate(date)||date<base||date>addMonths(base,2))throw Error('過去または範囲外の日付は設定できません。');if(closed.some(x=>x.closed_date===date))throw Error('登録済みです。');closed.push({id:++serial,closed_date:date,reason:reason.slice(0,100)})}
+           function openDay(id){closed=closed.filter(x=>x.id!==Number(id))}
+           function addStaff(name){name=name.trim();if(!name||name.length>40||staffs.some(s=>s.name===name))throw Error('スタッフ名を確認してください。');staffs.push({id:++serial+100,name})}
+           function deleteStaff(id){const s=staffs.find(x=>x.id===Number(id));if(!s||staffs.length<=1||rows.some(x=>x.staff_name===s.name))throw Error('予約があるスタッフ・最後のスタッフは削除できません。');staffs=staffs.filter(x=>x.id!==Number(id))}
+           reset();return {list,count,slots,isClosed,nextBusiness,add,remove,saveSettings,closeDay,openDay,addStaff,deleteStaff,reset,base,get staffs(){return structuredClone(staffs)},get settings(){return structuredClone(settings)},get closed(){return structuredClone(closed)}}
+          }
+          DPRO_SALON_EOF_0
+          cat > "$B/adapter.js" <<'DPRO_SALON_EOF_1'
+          const demoModel=createSalon();
+          (()=>{let logged=false;const q=id=>document.getElementById(id);const clone=structuredClone;const requireLogin=()=>{if(!logged)throw Error('DEMOコードを入力してください。')};const data=date=>({settings:demoModel.settings,staffs:demoModel.staffs,closedDays:demoModel.closed,bookings:clone(demoModel.list(date))});window.SALON3={q,esc,clean:v=>String(v??'').trim(),today,dateStr,parseDate,addDays,addMonths,fmtDate,timeOf,fmtDateTime:v=>`${fmtDate(v.slice(0,10))} ${timeOf(v)}`,isEmbed:()=>false,isClosed:date=>({closed:demoModel.isClosed(date),reason:'休業日'}),nextBusiness:date=>demoModel.nextBusiness(date),slots:()=>demoModel.slots(),ownerToken:()=>'',ownerLogin:async code=>{if(code!=='1234')throw Error('DEMOコードは1234です。');logged=true},ownerLogout:async()=>{logged=false;demoModel.reset()},ownerBootstrap:async date=>{requireLogin();return data(date)},owner:async(path,opts)=>{requireLogin();const b=JSON.parse(opts.body||'{}');if(path==='/api/owner/bookings'&&opts.method==='POST'){demoModel.add({date:b.start_datetime.slice(0,10),time:b.start_datetime.slice(11,16),name:b.customer_name,staff:b.staff_name,memo:b.memo,source:'電話・店頭'});return {ok:true}}if(path==='/api/owner/bookings/delete'){demoModel.remove(b.booking_id);return {ok:true}}if(path==='/api/owner/demo-reset'){demoModel.reset();return {ok:true,message:'この画面の架空データだけ初期化しました。'}}throw Error('この操作は公開DEMOでは利用できません。')},authMessage:e=>e.message,demoBanner:()=>{}}})();
+          DPRO_SALON_EOF_1
+          cat > "$B/ui.js" <<'DPRO_SALON_EOF_2'
+          let calMode='month',calDate=D.today();
+          const demoQ=id=>document.getElementById(id), dlg=demoQ('demoDialog'), body=demoQ('demoBody');
+          function demoScroll(id){demoQ(id)?.scrollIntoView({block:'start',behavior:'auto'});}
+          function chooseDate(date){viewDate=D.parseDate(date);calDate=date;return loadBookingsForViewDate().then(()=>{renderCalendar();demoScroll('booking-section')});}
+          function renderCalendar(){const d=parseDate(calDate), first=calDate.slice(0,7)+'-01', end=addDays(addMonths(first,1),-1), weekdays=['日','月','火','水','木','金','土'];let days=[];if(calMode==='month'){let start=addDays(first,-parseDate(first).getUTCDay());days=Array.from({length:42},(_,i)=>addDays(start,i));}else if(calMode==='week'){let start=addDays(calDate,-d.getUTCDay());days=Array.from({length:7},(_,i)=>addDays(start,i));}else days=[calDate];const lo=calMode==='month'?first:days[0],hi=calMode==='month'?end:days.at(-1);demoQ('calTitle').textContent=calMode==='month'?`${calDate.slice(0,4)}年${Number(calDate.slice(5,7))}月`:calMode==='week'?`${fmtDate(lo)}〜${fmtDate(hi)}`:fmtDate(calDate);demoQ('calCount').textContent=`期間内 ${demoModel.count(lo,hi)}件`;demoQ('calGrid').className='cal-grid '+(calMode==='day'?'cal-day':'');demoQ('calGrid').innerHTML=(calMode==='day'?'':weekdays.map(w=>`<span class="cal-weekday">${w}</span>`).join(''))+days.map(date=>{const n=demoModel.list(date).length,closed=demoModel.isClosed(date);return `<button type="button" data-cal-date="${date}" class="cal-cell ${calMode==='month'&&date.slice(0,7)!==calDate.slice(0,7)?'outside':''} ${date===D.dateStr(viewDate)?'selected':''}"><b>${Number(date.slice(8))}日</b><span>${n}件</span>${closed?'<small>休業</small>':''}</button>`}).join('');document.querySelectorAll('[data-cal-mode]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.calMode===calMode)));}
+          function changeCal(n){calDate=calMode==='month'?addMonths(calDate,n):addDays(calDate,n*(calMode==='week'?7:1));renderCalendar();}
+          function openDialog(kind){const title=demoQ('demoTitle');body.innerHTML='';title.textContent={staff:'スタッフ予約確認',settings:'店舗設定・スタッフ管理',customer:'お客様予約体験（模擬）',guide:'操作ガイド'}[kind];if(kind==='guide'){body.innerHTML='<p>集計カードから予約一覧へ移動し、戻るボタンでダッシュボードへ。月・週・日カレンダーで日付を選べます。</p><p>電話・店頭予約、スタッフ別確認、店舗設定、LINE文面の編集を架空データで体験できます。</p><p>本番API通信・実予約・LINE送信はありません。再読込またはDEMO終了でデータは初期状態に戻ります。</p>';}if(kind==='staff'){body.innerHTML=`<label>日付<input type="date" id="staffDate" value="${D.dateStr(viewDate)}"></label><label>担当<select id="staffSelect"><option value="">全員</option>${demoModel.staffs.map(s=>`<option>${esc(s.name)}</option>`).join('')}</select></label><div id="staffRows"></div>`;const paint=()=>{const rows=demoModel.list(demoQ('staffDate').value).filter(x=>!demoQ('staffSelect').value||x.staff_name===demoQ('staffSelect').value);demoQ('staffRows').innerHTML=`<p>${rows.length}件</p>`+rows.map(x=>`<div class="demo-item">${esc(timeOf(x.start_datetime))} ｜ ${esc(x.customer_name)} ｜ ${esc(x.staff_name)}</div>`).join('')};demoQ('staffDate').onchange=demoQ('staffSelect').onchange=paint;paint();}if(kind==='settings'){const s=demoModel.settings;body.innerHTML=`<form id="settingForm"><label>開店<input type="time" id="settingOpen" step="1800" value="${s.open_time}" required></label><label>閉店<input type="time" id="settingClose" step="1800" value="${s.close_time}" required></label><p>定休日</p><div class="demo-holidays">${[...('日月火水木金土')].map((w,i)=>`<label><input type="checkbox" name="holiday" value="${i}" ${s.regular_holidays.split(',').includes(String(i))?'checked':''}>${w}</label>`).join('')}</div><button class="btn-ok" type="submit">設定を模擬保存</button></form><hr><h3>臨時休業</h3><form id="closeForm"><input id="closeDate" type="date" min="${D.today()}" max="${D.addMonths(D.today(),2)}" required><input id="closeReason" placeholder="休業理由（架空）"><button type="submit">追加</button></form>${demoModel.closed.map(x=>`<div class="demo-item">${esc(x.closed_date)} ${esc(x.reason)} <button type="button" data-open-day="${x.id}">解除</button></div>`).join('')}<hr><h3>スタッフ管理</h3><form id="staffForm"><input id="staffName" maxlength="40" placeholder="架空スタッフ名" required><button type="submit">追加</button></form>${demoModel.staffs.map(x=>`<div class="demo-item">${esc(x.name)} <button type="button" data-del-staff="${x.id}">削除</button></div>`).join('')}`;const update=async fn=>{try{fn();await refreshAll();openDialog('settings');demoQ('dialogMessage').textContent='模擬保存しました。'}catch(e){demoQ('dialogMessage').textContent=e.message}};demoQ('settingForm').onsubmit=e=>{e.preventDefault();update(()=>demoModel.saveSettings(demoQ('settingOpen').value,demoQ('settingClose').value,[...body.querySelectorAll('[name=holiday]:checked')].map(x=>x.value)))};demoQ('closeForm').onsubmit=e=>{e.preventDefault();update(()=>demoModel.closeDay(demoQ('closeDate').value,demoQ('closeReason').value))};demoQ('staffForm').onsubmit=e=>{e.preventDefault();update(()=>demoModel.addStaff(demoQ('staffName').value))};body.querySelectorAll('[data-open-day]').forEach(b=>b.onclick=()=>update(()=>demoModel.openDay(b.dataset.openDay)));body.querySelectorAll('[data-del-staff]').forEach(b=>b.onclick=()=>update(()=>demoModel.deleteStaff(b.dataset.delStaff)));}if(kind==='customer'){body.innerHTML=`<p>LINE予約の簡易体験です。実際のLINE本人認証・通知は行いません。</p><form id="customerForm"><label>予約日<input type="date" id="customerDate" min="${D.today()}" max="${D.addMonths(D.today(),2)}" value="${D.addDays(D.today(),1)}" required></label><label>受取・来店時間<select id="customerTime">${demoModel.slots().map(t=>`<option>${t}</option>`).join('')}</select></label><label>担当<select id="customerStaff"><option>お任せ</option>${demoModel.staffs.map(s=>`<option>${esc(s.name)}</option>`).join('')}</select></label><label>架空のお客様名<input id="customerName" value="DEMO お客様" maxlength="80" required></label><button type="submit" class="btn-ok">模擬予約する</button></form>`;demoQ('customerForm').onsubmit=async e=>{e.preventDefault();try{const date=demoQ('customerDate').value;demoModel.add({date,time:demoQ('customerTime').value,staff:demoQ('customerStaff').value,name:demoQ('customerName').value,source:'LINE'});await chooseDate(date);await refreshAll();demoQ('dialogMessage').textContent='模擬予約を登録しました。オーナー画面に反映済みです。'}catch(e){demoQ('dialogMessage').textContent=e.message}};}demoQ('dialogMessage').textContent='';if(!dlg.open)dlg.showModal();}
+          function route(v){if(v==='owner'){demoScroll('demo-top');return}if(v==='calendar'){demoScroll('calendar-panel');return}if(v==='reception'){demoScroll('manual-section');return}if(v==='line'){demoScroll('line-section');return}if(['staff','settings','customer','guide'].includes(v))openDialog(v);}
+          document.querySelectorAll('[data-view]').forEach(b=>b.onclick=()=>route(b.dataset.view));document.querySelectorAll('[data-cal-mode]').forEach(b=>b.onclick=()=>{calMode=b.dataset.calMode;renderCalendar()});demoQ('calPrev').onclick=()=>changeCal(-1);demoQ('calNext').onclick=()=>changeCal(1);demoQ('calToday').onclick=()=>{calDate=D.today();renderCalendar()};demoQ('calGrid').onclick=e=>{const b=e.target.closest('[data-cal-date]');if(b)chooseDate(b.dataset.calDate)};demoQ('demoBack').onclick=()=>demoScroll('demo-top');demoQ('demoClose').onclick=()=>dlg.close();demoQ('demoReset').onclick=async()=>{demoModel.reset();clearMessageBox();viewDate=D.parseDate(D.today());calDate=D.today();await refreshAll();show('date-status','架空データを初期化しました。','ok')};document.querySelectorAll('[data-summary]').forEach(b=>{b.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();b.click()}};b.onclick=()=>{const k=b.dataset.summary;if(k==='staff')route('staff');else if(k==='future'){calDate=D.today();calMode='week';renderCalendar();route('calendar')}else chooseDate(k==='next'?(nextBusinessDate||D.today()):D.today())}});
+          DPRO_SALON_EOF_2
+          cat > "$B/style.css" <<'DPRO_SALON_EOF_3'
+          .page{max-width:1480px}.demo-layout{display:grid;grid-template-columns:210px minmax(0,1fr);gap:16px}.demo-main{min-width:0}.demo-sidebar{background:#245540;color:white;border-radius:16px;padding:14px;display:flex;flex-direction:column;gap:7px;position:sticky;top:12px;align-self:start;max-height:calc(100vh - 24px);overflow:auto}.demo-sidebar strong{font-size:20px}.demo-sidebar small{margin-bottom:12px;color:#d8e9e0}.demo-sidebar button,.demo-sidebar a{text-align:left;background:#38654e;color:#fff;font-weight:700;padding:10px;border-radius:8px;text-decoration:none;font-size:14px}.demo-side-bottom{display:flex;flex-direction:column;gap:7px;margin-top:18px;border-top:1px solid #85a18e;padding-top:12px}.summary-card[data-summary]{cursor:pointer;display:grid;grid-template-rows:auto auto 1fr;gap:5px;min-width:0}.summary-card .summary-main{line-height:1.2;position:static}.summary-card .summary-note{white-space:normal;overflow-wrap:anywhere;position:static}.summary-card:focus{outline:2px solid #245540}.demo-controls{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:9px 0}.demo-controls [aria-pressed=true]{background:#245540}.cal-grid{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:4px}.cal-grid.cal-day{grid-template-columns:1fr}.cal-weekday{text-align:center;font-size:12px}.cal-cell{display:flex;flex-direction:column;align-items:center;background:white;color:#234839;border:1px solid #d1dfd8;min-width:0;min-height:68px;padding:4px;font-size:13px}.cal-cell.outside{opacity:.55}.cal-cell.selected{background:#d7eee1;border-color:#245540}.cal-cell small{color:#9f3a2f}#demoDialog{border:1px solid #c9d9cc;border-radius:18px;width:min(680px,94vw);max-height:90vh;overflow:auto;padding:20px}#demoDialog::backdrop{background:#1b352b99}#demoDialog label{display:block;margin:9px 0}#demoDialog form{display:grid;gap:8px}.demo-holidays{display:flex;flex-wrap:wrap;gap:12px}.demo-holidays input{width:auto}.demo-item{padding:8px;border-bottom:1px solid #ccc;display:flex;justify-content:space-between;gap:6px;align-items:center}.demo-item button{padding:5px 9px}.demo-main .main-grid{grid-template-columns:minmax(0,1.3fr) minmax(0,1fr)}.topbar{flex-wrap:wrap}.demo-main .date-row{flex-wrap:wrap}.demo-main .panel-title{flex-wrap:wrap}.demo-main .booking-card{min-width:0}.demo-main .grid-summary{grid-template-columns:repeat(4,minmax(0,1fr))}.demo-main .panel{min-width:0}#calendar-panel{margin:16px 0;scroll-margin-top:12px}#booking-section,#manual-section,#line-section{scroll-margin-top:12px}@media(max-width:1000px){.demo-layout{grid-template-columns:170px minmax(0,1fr)}.demo-main .main-grid{grid-template-columns:1fr}.demo-main .grid-summary{grid-template-columns:repeat(2,minmax(0,1fr))}}@media(max-width:700px){.page{padding:8px}.demo-layout{display:block}.demo-sidebar{position:static;max-height:none;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));margin-bottom:12px}.demo-sidebar strong,.demo-sidebar small,.demo-side-bottom{grid-column:1/-1}.demo-side-bottom{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}.demo-main .grid-summary{grid-template-columns:repeat(2,minmax(0,1fr))}.cal-cell{font-size:11px;min-height:54px;padding:2px;border-radius:5px}.cal-grid{gap:2px}.demo-main .top-actions{flex-wrap:wrap}.demo-main .date-input-wrap{min-width:0;max-width:100%}.demo-main .summary-note{font-size:11px}}
+          DPRO_SALON_EOF_3
+          cat > "$B/unit.js" <<'DPRO_SALON_EOF_4'
+          const assert=require('node:assert/strict');let n=0;function check(name,fn){fn();n++;console.log('PASS '+name)};const d=createSalon('2026-12-01',()=>Date.parse('2026-12-01T09:00:00+09:00'));const add=(p={})=>d.add({date:'2026-12-02',time:'12:00',name:'DEMO test',staff:'スタッフA',...p});check('date range',()=>assert.equal(addMonths('2026-01-31',1),'2026-02-28'));check('initial day',()=>assert.equal(d.list(d.base).length,3));check('seven day total',()=>assert.equal(d.count(d.base,addDays(d.base,6)),7));check('month count',()=>assert.equal(d.count('2026-12-01','2026-12-31'),8));check('30 minute slots',()=>assert.equal(d.slots().length,18));check('valid add',()=>assert.ok(add()));check('count after add',()=>assert.equal(d.list('2026-12-02').length,3));check('conflict blocked',()=>assert.throws(()=>add()));check('other staff accepted',()=>assert.ok(add({staff:'スタッフB'})));check('auto assignment',()=>assert.ok(add({staff:'お任せ'})));check('full blocked',()=>assert.throws(()=>add({staff:'お任せ'})));check('past blocked',()=>assert.throws(()=>add({date:'2026-11-30'})));check('invalid minute blocked',()=>assert.throws(()=>add({time:'12:15'})));check('invalid date blocked',()=>assert.throws(()=>add({date:'2026-12-32'})));check('outside range blocked',()=>assert.throws(()=>add({date:'2027-03-01'})));check('past closure blocked',()=>assert.throws(()=>d.closeDay('2026-11-30','test')));check('special closed',()=>{d.closeDay('2026-12-03','DEMO');assert.throws(()=>add({date:'2026-12-03'}))});check('remove closure',()=>{d.openDay(d.closed[0].id);assert.equal(d.isClosed('2026-12-03'),false)});check('setting validation',()=>assert.throws(()=>d.saveSettings('12:00','10:00',[])));check('regular closed',()=>{d.saveSettings('10:00','19:00',['3']);assert.equal(d.isClosed('2026-12-02'),true)});check('new staff',()=>{d.addStaff('DEMO D');assert.equal(d.staffs.length,4)});check('staff with bookings protected',()=>assert.throws(()=>d.deleteStaff(1)));check('new staff deletion',()=>{d.deleteStaff(d.staffs.at(-1).id);assert.equal(d.staffs.length,3)});check('reservation cancellation',()=>{const id=d.list('2026-12-02').at(-1).id;d.remove(id);assert.equal(d.list('2026-12-02').some(x=>x.id===id),false)});check('reset',()=>{d.reset();assert.equal(d.count(d.base,addDays(d.base,30)),8);assert.equal(d.settings.regular_holidays,'')});console.log(`${n}/${n} PASS`)
+          DPRO_SALON_EOF_4
+          cat > "$B/patch.py" <<'DPRO_SALON_EOF_5'
+          from pathlib import Path
+          import subprocess,re,sys
+          B=Path(__file__).parent
+          for f,sha in [('owner.html','46a7bdf382e8b758168c2b8101f5ab1fd7e87af9'),('salon-owner-api3.js','e518685a4651f30206bf96ebb7e1a667fd8c728a')]:
+           assert subprocess.check_output(['git','hash-object',f],text=True).strip()==sha, 'Source changed: '+f
+          s=Path('owner.html').read_text();j=Path('salon-owner-api3.js').read_text()
+          def rep(a,b):
+           global s
+           assert s.count(a)==1,('HTML anchor',a,s.count(a));s=s.replace(a,b,1)
+          def jr(a,b):
+           global j
+           assert j.count(a)==1,('JS anchor',a,j.count(a));j=j.replace(a,b,1)
+          def sub(pattern,replacement):
+           global s
+           s,n=re.subn(pattern,lambda m:replacement,s,flags=re.S);assert n==1,(pattern,n)
+          def js_sub(pattern,replacement):
+           global j
+           j,n=re.subn(pattern,lambda m:replacement,j,flags=re.S);assert n==1,(pattern,n)
+          rep('<title>DPROサロン LINE予約｜ブラッシュアップ版オーナー画面</title>','<title>DPRO SALON｜予約簡易版 オーナー管理DEMO</title>\n<meta name="robots" content="noindex,nofollow">\n<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; script-src \'unsafe-inline\'; style-src \'unsafe-inline\'; img-src data:; connect-src \'none\'; base-uri \'none\'; form-action \'none\'; object-src \'none\'">')
+          rep('ブラッシュアップ版オーナー画面です。シンプル版はそのまま残し、営業デモ・高機能運用向けに追加した画面です。','予約簡易版の公開操作DEMOです。管理コードは1234。架空データ専用で、実予約・LINE送信は行いません。')
+          rep('<div class="page" id="app-view" style="display:none;">','<div class="page" id="app-view" style="display:none;"><div class="demo-layout"><aside class="demo-sidebar" aria-label="管理メニュー"><strong>DPRO SALON</strong><small>予約簡易版 / 公開DEMO</small>'+''.join(f'<button type="button" data-view="{v}">{label}</button>' for v,label in [('owner','ダッシュボード'),('calendar','予約カレンダー'),('reception','電話・店頭予約'),('staff','スタッフ確認'),('customer','お客様予約体験'),('settings','店舗設定'),('line','LINE文面')])+'<div class="demo-side-bottom"><button data-view="guide">操作ガイド</button><button id="demoReset">架空データ初期化</button><button onclick="logoutOwner()">DEMO終了</button><a href="https://dpromstk2000-lab.github.io/dpro-line-systems-site/systems/salon.html">製品ページへ戻る</a></div></aside><div class="demo-main" id="demo-top">')
+          rep('今日の予約・電話予約・LINE連絡文面を、営業中に見やすくまとめたブラッシュアップ版です。','架空データ専用｜予約管理・スタッフ別予定・LINE文面の操作体験')
+          rep('onclick="openUrl(\'admin.html\')">シンプル管理','data-view="settings">店舗設定')
+          rep('onclick="openUrl(\'staff.html\')">スタッフ画面','data-view="staff">スタッフ画面')
+          for k,label in [('today','今日の予約'),('next','次営業日の予約'),('future','今後の予約'),('staff','スタッフ')]:
+           rep(f'<div class="summary-card">\n<div class="summary-label">{label}</div>',f'<div class="summary-card" role="button" tabindex="0" data-summary="{k}">\n<div class="summary-label">{label}</div>')
+          rep('<div class="main-grid">','''<section id="calendar-panel" class="panel"><div class="panel-title"><h2>予約カレンダー</h2><span id="calCount"></span></div><div class="demo-controls"><button id="calPrev" class="btn-soft">前へ</button><strong id="calTitle"></strong><button id="calNext" class="btn-soft">次へ</button><button id="calToday" class="btn-soft">今日</button></div><div class="demo-controls"><button data-cal-mode="month">月間</button><button data-cal-mode="week">週間</button><button data-cal-mode="day">日別</button></div><div id="calGrid" class="cal-grid"></div></section><div class="main-grid">''')
+          rep('<section class="panel">\n<div class="panel-title">\n<h2>予約一覧</h2>','<section class="panel" id="booking-section">\n<div class="panel-title">\n<h2>予約一覧</h2><button id="demoBack" class="btn-soft">← ダッシュボードへ戻る</button>')
+          rep('<section class="panel">\n<div class="panel-title">\n<h2>電話・店頭予約を追加</h2>','<section class="panel" id="manual-section">\n<div class="panel-title">\n<h2>電話・店頭予約を追加</h2>')
+          rep('<section class="panel">\n<div class="panel-title">\n<h2>LINE文面コピー</h2>','<section class="panel" id="line-section">\n<div class="panel-title">\n<h2>LINE文面コピー</h2>')
+          sub(r'<section class="panel">\s*<div class="panel-title">\s*<h2>営業前DEMO準備</h2>.*?</section>','')
+          sub(r'<section class="panel">\s*<div class="panel-title">\s*<h2>画面リンク</h2>.*?</section>','')
+          rep('<div class="version">STEP SALON-BRUSH-6 / owner.html 日付表示改善 / シンプル版は変更なし</div>','<div class="version">SALON / 独立公開DEMO R1 / 架空データのみ</div></div></div>')
+          rep('<script src="salon-api3-common.js"></script><script src="salon-owner-api3.js"></script>', '<dialog id="demoDialog"><h2 id="demoTitle"></h2><div id="demoBody"></div><p id="dialogMessage" role="status"></p><button id="demoClose" class="btn-soft" type="button">閉じる</button></dialog><script>'+ (B/'mock.js').read_text()+'\n'+(B/'adapter.js').read_text()+'</script><script>__OWNER_JS__</script>')
+          rep('</style>',(B/'style.css').read_text()+'\n</style>')
+          # Real API check and public preview branch are removed, not merely disabled.
+          js_sub(r'async function getDateData\(date\)\{.*?\n\}', 'async function getDateData(date){return D.ownerBootstrap(date);}')
+          js_sub(r'async function checkApi\(\)\{.*?\nasync function refreshAll', "async function checkApi(){q('api-status').textContent='独立DEMO / 通信なし';}\nasync function refreshAll")
+          js_sub(r'async function openUrl\(path\)\{.*?\nasync function init', 'async function openUrl(path){route(path===\'staff.html\'?\'staff\':\'settings\');}\nasync function init')
+          jr("renderBookings();}\nfunction renderDateStatus", "renderBookings();renderCalendar();}\nfunction renderDateStatus")
+          jr("show('manual-message',`${D.fmtDate(date)} ${time} に予約を追加しました。`,'ok');clearManualForm(false);", "clearManualForm(false);show('manual-message',`${D.fmtDate(date)} ${time} に予約を追加しました（模擬）。`,'ok');")
+          jr("function moveDate(n){viewDate.setDate(viewDate.getDate()+n);loadBookingsForViewDate()}","function moveDate(n){viewDate=D.parseDate(D.addDays(D.dateStr(viewDate),n));calDate=D.dateStr(viewDate);loadBookingsForViewDate()}")
+          jr("viewDate=D.parseDate(v);loadBookingsForViewDate()}","viewDate=D.parseDate(v);calDate=v;loadBookingsForViewDate()}")
+          jr("function goToday(){viewDate=D.parseDate(D.today());loadBookingsForViewDate()}","function goToday(){viewDate=D.parseDate(D.today());calDate=D.today();loadBookingsForViewDate()}")
+          jr("function goNextBusinessDay(){if(!nextBusinessDate)return;viewDate=D.parseDate(nextBusinessDate);loadBookingsForViewDate()}","function goNextBusinessDay(){if(!nextBusinessDate)return;viewDate=D.parseDate(nextBusinessDate);calDate=nextBusinessDate;loadBookingsForViewDate()}")
+          jr("viewDate=D.parseDate(date);await refreshAll()", "viewDate=D.parseDate(date);calDate=date;await refreshAll()")
+          jr("async function enterOwner(){", "async function enterOwner(){viewDate=D.parseDate(D.today());calDate=D.today();calMode='month';")
+          jr("await checkApi();await refreshAll();}","await checkApi();await refreshAll();const v=new URLSearchParams(location.search).get('view');if(v)route(v);}")
+          jr("await D.ownerLogout();if(q('app-view'))", "await D.ownerLogout();clearMessageBox();clearManualForm();q('admin-code').value='';if(q('app-view'))")
+          jr("init();\n})();",(B/'ui.js').read_text()+"\ninit();\n})();")
+          s=s.replace('__OWNER_JS__',j)
+          assert 'connect-src \'none\'' in s and '<script src=' not in s and 'D.API' not in s and 'window.open(' not in s and 'sessionStorage' not in s and 'localStorage' not in s and 'fetch(' not in s
+          Path('owner-demo.html').write_text(s)
+          for i,code in enumerate(re.findall(r'<script>(.*?)</script>',s,re.S)):
+           f=B/f'generated{i}.js';f.write_text(code);subprocess.run(['node','--check',str(f)],check=True)
+          print('PASS: original owner HTML and renderer reused; isolated adapter, CSP, source guards, syntax')
+          DPRO_SALON_EOF_5
+          cat > "$B/qa.py" <<'DPRO_SALON_EOF_6'
+          from playwright.sync_api import sync_playwright,expect
+          from http.server import SimpleHTTPRequestHandler,ThreadingHTTPServer
+          import threading
+          server=ThreadingHTTPServer(('127.0.0.1',0),SimpleHTTPRequestHandler);threading.Thread(target=server.serve_forever,daemon=True).start();url=f'http://127.0.0.1:{server.server_port}/owner-demo.html'
+          try:
+           with sync_playwright() as p:
+            browser=p.chromium.launch(headless=True)
+            for width in [1440,820,390]:
+             ctx=browser.new_context(viewport={'width':width,'height':900},timezone_id='Asia/Tokyo');page=ctx.new_page();errors=[];external=[];page.on('pageerror',lambda e:errors.append(str(e)));page.on('request',lambda r:external.append(r.url) if r.url!=url and not r.url.startswith(url+'?') else None);page.on('dialog',lambda d:d.accept())
+             page.goto(url);expect(page.locator('#login-view')).to_be_visible();expect(page.locator('#app-view')).to_be_hidden()
+             page.locator('#admin-code').fill('0000');page.locator('#admin-code').press('Enter');expect(page.locator('#login-message')).to_contain_text('1234');expect(page.locator('#app-view')).to_be_hidden()
+             page.locator('#admin-code').fill('1234');page.locator('#admin-code').press('Enter');expect(page.locator('#app-view')).to_be_visible();expect(page.locator('#today-count')).to_have_text('3');expect(page.locator('#future-count')).to_have_text('7');expect(page.locator('#booking-list .booking-card')).to_have_count(3)
+             page.locator('[data-summary=today]').click();expect(page.locator('#booking-list .booking-card')).to_have_count(3);page.locator('#demoBack').click()
+             page.locator('[data-cal-mode=week]').click();expect(page.locator('#calGrid [data-cal-date]')).to_have_count(7);page.locator('[data-cal-mode=day]').click();expect(page.locator('#calGrid [data-cal-date]')).to_have_count(1);page.locator('[data-cal-mode=month]').click();expect(page.locator('#calGrid [data-cal-date]')).to_have_count(42)
+             tomorrow=page.evaluate('addDays(today(),1)');page.locator(f'[data-cal-date="{tomorrow}"]').click();expect(page.locator('#booking-list .booking-card')).to_have_count(2)
+             page.locator('#manual-date').fill(tomorrow);page.locator('#manual-time').select_option('12:00');page.locator('#manual-name').fill('DEMO テスト');page.locator('#manual-staff').select_option('スタッフA');page.locator('#manual-save').click();expect(page.locator('#booking-list .booking-card')).to_have_count(3);expect(page.locator('#manual-message')).to_contain_text('模擬')
+             row=page.locator('.booking-card').filter(has_text='DEMO テスト');row.get_by_role('button',name='文面作成').click();expect(page.locator('#copy-output')).to_have_value(__import__('re').compile('DEMO テスト'));row.get_by_role('button',name='削除').click();expect(page.locator('#booking-list .booking-card')).to_have_count(2)
+             page.locator('.demo-sidebar [data-view=staff]').click();expect(page.locator('#demoDialog')).to_be_visible();page.locator('#staffSelect').select_option('スタッフB');expect(page.locator('#staffRows')).to_contain_text('1件');page.locator('#demoClose').click()
+             page.locator('.demo-sidebar [data-view=customer]').click();page.locator('#customerTime').select_option('12:30');page.locator('#customerForm button').click();expect(page.locator('#dialogMessage')).to_contain_text('模擬予約を登録');page.locator('#demoClose').click();expect(page.locator('#booking-list .booking-card')).to_have_count(3)
+             page.locator('.demo-sidebar [data-view=settings]').click();page.locator('#staffName').fill('DEMO D');page.locator('#staffForm button').click();expect(page.locator('#dialogMessage')).to_contain_text('模擬保存');page.locator('#demoClose').click();expect(page.locator('#staff-count')).to_have_text('4')
+             page.locator('.demo-sidebar [data-view=guide]').click();expect(page.locator('#demoDialog')).to_contain_text('本番API通信');page.locator('#demoClose').click();page.locator('#demoReset').click();expect(page.locator('#today-count')).to_have_text('3');expect(page.locator('#staff-count')).to_have_text('3');assert page.evaluate('document.documentElement.scrollWidth <= innerWidth+2'),f'overflow {width}';assert page.evaluate('new Set([...document.querySelectorAll("[id]")].map(e=>e.id)).size===document.querySelectorAll("[id]").length')
+             page.locator('.demo-side-bottom button').filter(has_text='DEMO終了').click();expect(page.locator('#login-view')).to_be_visible();expect(page.locator('#app-view')).to_be_hidden();page.goto(url+'?view=settings');page.locator('#admin-code').fill('1234');page.locator('#admin-code').press('Enter');expect(page.locator('#demoDialog')).to_be_visible();expect(page.locator('#demoTitle')).to_contain_text('店舗設定');assert not external,external;assert not errors,errors;print(f'PASS {width}: login, calendar modes, counts, card/back, booking create/delete, LINE draft, staff, customer, settings, guide, reset, direct entry, no network/errors');ctx.close()
+            browser.close()
+          finally:server.shutdown()
+          DPRO_SALON_EOF_6
+          node --check "$B/mock.js"
+          node --check "$B/adapter.js"
+          node --check "$B/ui.js"
+          cat "$B/mock.js" "$B/unit.js" > "$B/test.cjs"
+          node "$B/test.cjs"
+          python "$B/patch.py"
+          python "$B/qa.py"
+          git diff --exit-code -- owner.html owner-ipad.html admin.html staff.html index.html salon-api3-common.js salon-owner-api3.js salon-admin-api3.js salon-staff-api3.js salon-index-api3.js
+      - name: Commit verified demo only
+        shell: bash
+        run: |
+          set -euo pipefail
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add -- owner-demo.html
+          if git diff --cached --quiet; then echo 'Already current'; exit 0; fi
+          test "$(git diff --cached --name-only)" = 'owner-demo.html'
+          git commit -m 'SALON: isolated simple reservation owner demo and calendar'
+          git push origin HEAD:main
+      - name: Request Pages publication (verify separately)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api -X POST "repos/${{ github.repository }}/pages/builds" || echo 'Verify automatic Pages deployment separately.'
