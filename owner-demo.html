@@ -1,0 +1,556 @@
+<!DOCTYPE html>
+
+<html lang="ja">
+<head>
+<meta charset="utf-8"/>
+<meta content="width=device-width, initial-scale=1.0" name="viewport"/>
+<title>DPRO SALON｜予約簡易版 オーナー管理DEMO</title>
+<meta name="robots" content="noindex,nofollow">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; connect-src 'none'; base-uri 'none'; form-action 'none'; object-src 'none'">
+
+<style>
+    :root {
+      --bg: #f5f1ec;
+      --card: #ffffff;
+      --card-soft: #fff9f5;
+      --text: #35221d;
+      --muted: #7d6b62;
+      --line: #eadbd3;
+      --brown: #4e342e;
+      --brown-2: #6d4c41;
+      --accent: #a15c38;
+      --accent-2: #d7a06d;
+      --danger: #9f3a2f;
+      --ok: #2f6f4e;
+      --shadow: 0 12px 32px rgba(62,39,35,.10);
+      --radius: 18px;
+    }
+
+    * { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Helvetica Neue", Arial, sans-serif;
+      background: radial-gradient(circle at top left, #fff6ee 0, #f5f1ec 42%, #eee4dc 100%);
+      color: var(--text);
+      line-height: 1.7;
+    }
+
+    button, input, select, textarea { font: inherit; }
+
+    button {
+      border: none;
+      border-radius: 12px;
+      padding: 12px 14px;
+      background: var(--brown);
+      color: #fff;
+      font-weight: 700;
+      cursor: pointer;
+      transition: transform .08s ease, opacity .18s ease, background .18s ease;
+    }
+
+    button:hover { opacity: .92; }
+    button:active { transform: translateY(1px); }
+    button:disabled { opacity: .55; cursor: not-allowed; }
+
+    .btn-sub { background: #8d6e63; }
+    .btn-soft { background: #f3e8df; color: var(--brown); border: 1px solid var(--line); }
+    .btn-danger { background: var(--danger); }
+    .btn-ok { background: var(--ok); }
+    .btn-accent { background: var(--accent); }
+
+    .page { max-width: 1180px; margin: 0 auto; padding: 18px; }
+
+    .login-wrap {
+      min-height: 100vh;
+      display: grid;
+      place-items: center;
+      padding: 24px;
+    }
+
+    .login-card {
+      width: min(460px, 100%);
+      background: rgba(255,255,255,.92);
+      border: 1px solid rgba(234,219,211,.9);
+      box-shadow: var(--shadow);
+      border-radius: 24px;
+      padding: 28px;
+    }
+
+    .login-card h1 { margin: 0 0 8px; font-size: 25px; color: var(--brown); }
+    .login-card p { margin: 0 0 18px; color: var(--muted); }
+
+    .admin-code-row { display: flex; gap: 10px; }
+    .admin-code-row input { flex: 1; }
+
+    input, select, textarea {
+      width: 100%;
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      background: #fff;
+      color: var(--text);
+      padding: 12px;
+      outline: none;
+    }
+
+    textarea { min-height: 92px; resize: vertical; }
+
+    input:focus, select:focus, textarea:focus {
+      border-color: #c79a7b;
+      box-shadow: 0 0 0 3px rgba(161,92,56,.12);
+    }
+
+    .topbar {
+      display: flex;
+      gap: 14px;
+      justify-content: space-between;
+      align-items: center;
+      margin: 6px 0 16px;
+    }
+
+    .brand h1 { margin: 0; font-size: clamp(22px, 3vw, 34px); color: var(--brown); line-height: 1.2; }
+    .brand p { margin: 6px 0 0; color: var(--muted); font-size: 14px; }
+
+    .top-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
+
+    .status-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      background: #fff;
+      border: 1px solid var(--line);
+      color: var(--muted);
+      border-radius: 999px;
+      padding: 8px 12px;
+      font-size: 13px;
+      font-weight: 700;
+    }
+
+    .grid-summary {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 12px;
+      margin: 18px 0;
+    }
+
+    .summary-card {
+      background: rgba(255,255,255,.92);
+      border: 1px solid rgba(234,219,211,.95);
+      border-radius: var(--radius);
+      padding: 16px;
+      box-shadow: 0 8px 22px rgba(62,39,35,.06);
+      min-height: 118px;
+    }
+
+    .summary-label { color: var(--muted); font-size: 13px; font-weight: 800; }
+    .summary-main { font-size: 30px; color: var(--brown); font-weight: 900; margin-top: 4px; line-height: 1.1; }
+    .summary-note { color: var(--muted); font-size: 13px; margin-top: 7px; }
+
+    .main-grid {
+      display: grid;
+      grid-template-columns: 1.35fr .9fr;
+      gap: 14px;
+      align-items: start;
+    }
+
+    .panel {
+      background: rgba(255,255,255,.94);
+      border: 1px solid rgba(234,219,211,.96);
+      border-radius: var(--radius);
+      padding: 16px;
+      box-shadow: 0 8px 26px rgba(62,39,35,.07);
+      margin-bottom: 14px;
+    }
+
+    .panel-title {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      border-bottom: 1px solid var(--line);
+      padding-bottom: 10px;
+      margin-bottom: 14px;
+    }
+
+    .panel-title h2 { margin: 0; font-size: 19px; color: var(--brown); }
+    .panel-title small { color: var(--muted); font-weight: 700; }
+
+    .date-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .date-row input { width: 170px; }
+    .date-input-wrap { display: grid; gap: 5px; min-width: 180px; }
+    .date-input-wrap input { width: 100%; }
+    .date-ja-label { color: var(--brown); font-size: 13px; font-weight: 900; line-height: 1.35; background: #fff7f1; border: 1px solid var(--line); border-radius: 999px; padding: 5px 9px; display: inline-block; }
+    .field .date-ja-label { margin-top: 6px; border-radius: 12px; }
+
+    .booking-list { display: grid; gap: 10px; }
+
+    .booking-card {
+      border: 1px solid var(--line);
+      background: #fffdfb;
+      border-radius: 16px;
+      padding: 13px;
+      display: grid;
+      grid-template-columns: 86px 1fr;
+      gap: 12px;
+    }
+
+    .time-box {
+      background: #f2e6dd;
+      color: var(--brown);
+      border-radius: 14px;
+      display: grid;
+      place-items: center;
+      font-size: 22px;
+      font-weight: 900;
+      min-height: 78px;
+      text-align: center;
+    }
+
+    .booking-name { font-size: 18px; font-weight: 900; color: var(--brown); }
+    .booking-meta { color: var(--muted); font-size: 13px; margin-top: 2px; }
+    .booking-memo { background: #faf4ef; border-radius: 10px; padding: 8px 10px; color: #5d4037; margin: 8px 0; font-size: 13px; }
+
+    .booking-actions { display: flex; flex-wrap: wrap; gap: 7px; margin-top: 8px; }
+    .booking-actions button { padding: 8px 10px; font-size: 13px; }
+
+    .todo-list { display: grid; gap: 9px; }
+    .todo-item { border: 1px solid var(--line); border-radius: 14px; padding: 11px; background: #fffdfb; }
+    .todo-head { font-weight: 900; color: var(--brown); }
+    .todo-text { color: var(--muted); font-size: 13px; }
+
+    .form-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+    .form-grid .full { grid-column: 1 / -1; }
+    .field label { display: block; font-size: 13px; color: var(--brown); font-weight: 900; margin-bottom: 5px; }
+
+    .template-row { display: flex; flex-wrap: wrap; gap: 6px; margin: 7px 0 2px; }
+    .template-row button { padding: 7px 9px; font-size: 12px; }
+
+    .message {
+      margin-top: 10px;
+      padding: 10px;
+      border-radius: 12px;
+      display: none;
+      white-space: pre-wrap;
+      font-weight: 700;
+    }
+
+    .message.show { display: block; }
+    .message.ok { background: #eef8f1; color: #24583d; border: 1px solid #b8dec7; }
+    .message.err { background: #fff0ed; color: #8d2b22; border: 1px solid #efc2ba; }
+    .message.info { background: #f5efe9; color: #5d4037; border: 1px solid #eadbd3; }
+
+    .empty {
+      background: #faf4ef;
+      border: 1px dashed #d7bda9;
+      color: var(--muted);
+      border-radius: 14px;
+      padding: 16px;
+      text-align: center;
+      font-weight: 700;
+    }
+
+    .link-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+    .link-grid a {
+      display: block;
+      text-decoration: none;
+      background: #f5ebe3;
+      color: var(--brown);
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      padding: 11px;
+      font-weight: 900;
+      text-align: center;
+    }
+
+    .copy-output {
+      width: 100%;
+      background: #fffaf7;
+      color: var(--text);
+      border: 1px solid var(--line);
+      border-radius: 14px;
+      padding: 12px;
+      font-size: 13px;
+      line-height: 1.75;
+      white-space: pre-wrap;
+      margin-top: 10px;
+      min-height: 184px;
+      resize: vertical;
+      box-shadow: inset 0 1px 0 rgba(255,255,255,.7);
+    }
+
+    .copy-note {
+      margin: 8px 0 0;
+      color: var(--muted);
+      font-size: 12px;
+      line-height: 1.6;
+    }
+
+    .slot-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-top: 8px; }
+    .slot-btn { background: #f6ede6; color: var(--brown); border: 1px solid var(--line); padding: 9px 5px; font-size: 13px; }
+
+    .danger-note {
+      background: #fff4f2;
+      border: 1px solid #efc2ba;
+      color: #7f2d25;
+      border-radius: 14px;
+      padding: 11px;
+      font-size: 13px;
+      margin-top: 10px;
+    }
+
+    .version { color: var(--muted); font-size: 12px; text-align: right; margin-top: 18px; }
+
+    @media (max-width: 900px) {
+      .grid-summary { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .main-grid { grid-template-columns: 1fr; }
+      .topbar { align-items: flex-start; flex-direction: column; }
+      .top-actions { justify-content: flex-start; }
+    }
+
+    @media (max-width: 560px) {
+      .page { padding: 12px; }
+      .grid-summary { grid-template-columns: 1fr; }
+      .form-grid { grid-template-columns: 1fr; }
+      .booking-card { grid-template-columns: 1fr; }
+      .time-box { min-height: 54px; }
+      .slot-grid { grid-template-columns: repeat(3, 1fr); }
+      .link-grid { grid-template-columns: 1fr; }
+      .admin-code-row { flex-direction: column; }
+    }
+  .page{max-width:1480px}.demo-layout{display:grid;grid-template-columns:210px minmax(0,1fr);gap:16px}.demo-main{min-width:0}.demo-sidebar{background:#245540;color:white;border-radius:16px;padding:14px;display:flex;flex-direction:column;gap:7px;position:sticky;top:12px;align-self:start;max-height:calc(100vh - 24px);overflow:auto}.demo-sidebar strong{font-size:20px}.demo-sidebar small{margin-bottom:12px;color:#d8e9e0}.demo-sidebar button,.demo-sidebar a{text-align:left;background:#38654e;color:#fff;font-weight:700;padding:10px;border-radius:8px;text-decoration:none;font-size:14px}.demo-side-bottom{display:flex;flex-direction:column;gap:7px;margin-top:18px;border-top:1px solid #85a18e;padding-top:12px}.summary-card[data-summary]{cursor:pointer;display:grid;grid-template-rows:auto auto 1fr;gap:5px;min-width:0}.summary-card .summary-main{line-height:1.2;position:static}.summary-card .summary-note{white-space:normal;overflow-wrap:anywhere;position:static}.summary-card:focus{outline:2px solid #245540}.demo-controls{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:9px 0}.demo-controls [aria-pressed=true]{background:#245540}.cal-grid{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:4px}.cal-grid.cal-day{grid-template-columns:1fr}.cal-weekday{text-align:center;font-size:12px}.cal-cell{display:flex;flex-direction:column;align-items:center;background:white;color:#234839;border:1px solid #d1dfd8;min-width:0;min-height:68px;padding:4px;font-size:13px}.cal-cell.outside{opacity:.55}.cal-cell.selected{background:#d7eee1;border-color:#245540}.cal-cell small{color:#9f3a2f}#demoDialog{border:1px solid #c9d9cc;border-radius:18px;width:min(680px,94vw);max-height:90vh;overflow:auto;padding:20px}#demoDialog::backdrop{background:#1b352b99}#demoDialog label{display:block;margin:9px 0}#demoDialog form{display:grid;gap:8px}.demo-holidays{display:flex;flex-wrap:wrap;gap:12px}.demo-holidays input{width:auto}.demo-item{padding:8px;border-bottom:1px solid #ccc;display:flex;justify-content:space-between;gap:6px;align-items:center}.demo-item button{padding:5px 9px}.demo-main .main-grid{grid-template-columns:minmax(0,1.3fr) minmax(0,1fr)}.topbar{flex-wrap:wrap}.demo-main .date-row{flex-wrap:wrap}.demo-main .panel-title{flex-wrap:wrap}.demo-main .booking-card{min-width:0}.demo-main .grid-summary{grid-template-columns:repeat(4,minmax(0,1fr))}.demo-main .panel{min-width:0}#calendar-panel{margin:16px 0;scroll-margin-top:12px}#booking-section,#manual-section,#line-section{scroll-margin-top:12px}@media(max-width:1000px){.demo-layout{grid-template-columns:170px minmax(0,1fr)}.demo-main .main-grid{grid-template-columns:1fr}.demo-main .grid-summary{grid-template-columns:repeat(2,minmax(0,1fr))}}@media(max-width:700px){.page{padding:8px}.demo-layout{display:block}.demo-sidebar{position:static;max-height:none;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));margin-bottom:12px}.demo-sidebar strong,.demo-sidebar small,.demo-side-bottom{grid-column:1/-1}.demo-side-bottom{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}.demo-main .grid-summary{grid-template-columns:repeat(2,minmax(0,1fr))}.cal-cell{font-size:11px;min-height:54px;padding:2px;border-radius:5px}.cal-grid{gap:2px}.demo-main .top-actions{flex-wrap:wrap}.demo-main .date-input-wrap{min-width:0;max-width:100%}.demo-main .summary-note{font-size:11px}}
+
+</style>
+<meta content="SALON-FRONTEND-API3-20260822" name="dpro-frontend-version"/></head>
+<body>
+<div class="login-wrap" id="login-view">
+<div class="login-card">
+<h1>DPRO サロン LINE予約</h1>
+<p>予約簡易版の公開操作DEMOです。管理コードは1234。架空データ専用で、実予約・LINE送信は行いません。</p>
+<div class="admin-code-row">
+<input autocomplete="off" id="admin-code" inputmode="numeric" placeholder="DEMO管理コード 1234" type="password"/>
+<button onclick="loginOwner()">開く</button>
+</div>
+<div class="message err" id="login-message"></div>
+</div>
+</div>
+<div class="page" id="app-view" style="display:none;"><div class="demo-layout"><aside class="demo-sidebar" aria-label="管理メニュー"><strong>DPRO SALON</strong><small>予約簡易版 / 公開DEMO</small><button type="button" data-view="owner">ダッシュボード</button><button type="button" data-view="calendar">予約カレンダー</button><button type="button" data-view="reception">電話・店頭予約</button><button type="button" data-view="staff">スタッフ確認</button><button type="button" data-view="customer">お客様予約体験</button><button type="button" data-view="settings">店舗設定</button><button type="button" data-view="line">LINE文面</button><div class="demo-side-bottom"><button data-view="guide">操作ガイド</button><button id="demoReset">架空データ初期化</button><button onclick="logoutOwner()">DEMO終了</button><a href="https://dpromstk2000-lab.github.io/dpro-line-systems-site/systems/salon.html">製品ページへ戻る</a></div></aside><div class="demo-main" id="demo-top">
+<div class="topbar">
+<div class="brand">
+<h1>サロン予約 オーナー管理</h1>
+<p>架空データ専用｜予約管理・スタッフ別予定・LINE文面の操作体験</p>
+</div>
+<div class="top-actions">
+<span class="status-pill" id="api-status">API確認中...</span>
+<button class="btn-soft" data-view="settings">店舗設定</button>
+<button class="btn-soft" data-view="staff">スタッフ画面</button>
+<button class="btn-soft" onclick="logoutOwner()">ログアウト</button>
+</div>
+</div>
+<div class="grid-summary">
+<div class="summary-card" role="button" tabindex="0" data-summary="today">
+<div class="summary-label">今日の予約</div>
+<div class="summary-main" id="today-count">--</div>
+<div class="summary-note" id="today-note">読み込み中</div>
+</div>
+<div class="summary-card" role="button" tabindex="0" data-summary="next">
+<div class="summary-label">次営業日の予約</div>
+<div class="summary-main" id="next-count">--</div>
+<div class="summary-note" id="next-note">読み込み中</div>
+</div>
+<div class="summary-card" role="button" tabindex="0" data-summary="future">
+<div class="summary-label">今後の予約</div>
+<div class="summary-main" id="future-count">--</div>
+<div class="summary-note">今日以降の予約数</div>
+</div>
+<div class="summary-card" role="button" tabindex="0" data-summary="staff">
+<div class="summary-label">スタッフ</div>
+<div class="summary-main" id="staff-count">--</div>
+<div class="summary-note" id="staff-note">登録スタッフ数</div>
+</div>
+</div>
+<section id="calendar-panel" class="panel"><div class="panel-title"><h2>予約カレンダー</h2><span id="calCount"></span></div><div class="demo-controls"><button id="calPrev" class="btn-soft">前へ</button><strong id="calTitle"></strong><button id="calNext" class="btn-soft">次へ</button><button id="calToday" class="btn-soft">今日</button></div><div class="demo-controls"><button data-cal-mode="month">月間</button><button data-cal-mode="week">週間</button><button data-cal-mode="day">日別</button></div><div id="calGrid" class="cal-grid"></div></section><div class="main-grid">
+<main>
+<section class="panel" id="booking-section">
+<div class="panel-title">
+<h2>予約一覧</h2><button id="demoBack" class="btn-soft">← ダッシュボードへ戻る</button>
+<div class="date-row">
+<button class="btn-soft" onclick="moveDate(-1)">前日</button>
+<div class="date-input-wrap">
+<input id="view-date" onchange="setViewDateFromInput()" type="date"/>
+<span class="date-ja-label" id="view-date-ja">日付を選択</span>
+</div>
+<button class="btn-soft" onclick="moveDate(1)">翌日</button>
+<button class="btn-accent" onclick="goToday()">今日</button>
+<button class="btn-sub" onclick="goNextBusinessDay()">次営業日</button>
+</div>
+</div>
+<div class="message info show" id="date-status">読み込み中...</div>
+<div class="booking-list" id="booking-list"></div>
+</section>
+<section class="panel" id="manual-section">
+<div class="panel-title">
+<h2>電話・店頭予約を追加</h2>
+<small>お客様がLINE以外で連絡した時用</small>
+</div>
+<div class="form-grid">
+<div class="field">
+<label>予約日</label>
+<input id="manual-date" onchange="updateDateLabels()" type="date"/>
+<div class="date-ja-label" id="manual-date-ja">予約日を選択</div>
+</div>
+<div class="field">
+<label>時間</label>
+<select id="manual-time"></select>
+</div>
+<div class="field">
+<label>お客様名</label>
+<input id="manual-name" placeholder="山田 花子" type="text"/>
+</div>
+<div class="field">
+<label>担当</label>
+<select id="manual-staff"></select>
+</div>
+<div class="field full">
+<label>メモ</label>
+<div class="template-row">
+<button class="btn-soft" onclick="addMemoTemplate('カット希望')">カット</button>
+<button class="btn-soft" onclick="addMemoTemplate('カラー相談')">カラー</button>
+<button class="btn-soft" onclick="addMemoTemplate('初回来店')">初回</button>
+<button class="btn-soft" onclick="addMemoTemplate('電話予約')">電話予約</button>
+</div>
+<textarea id="manual-memo" placeholder="メニュー・希望・注意点など"></textarea>
+</div>
+</div>
+<div class="template-row">
+<button class="btn-ok" id="manual-save" onclick="addManualBooking()">予約を追加する</button>
+<button class="btn-soft" onclick="clearManualForm()">入力をクリア</button>
+</div>
+<div class="message" id="manual-message"></div>
+</section>
+</main>
+<aside>
+<section class="panel">
+<div class="panel-title">
+<h2>今日やること</h2>
+<small id="todo-date-label">今日</small>
+</div>
+<div class="todo-list" id="todo-list"></div>
+</section>
+<section class="panel" id="line-section">
+<div class="panel-title">
+<h2>LINE文面コピー</h2>
+<small>予約カードから作成</small>
+</div>
+<div class="empty" id="copy-help">予約カードの「文面作成」を押すと、ここにLINE文面が出ます。</div>
+<textarea class="copy-output" id="copy-output" oninput="updateCurrentMessageFromEditor()" placeholder="ここにLINE文面が表示されます。表示後、この場で自由に編集できます。" style="display:none;"></textarea>
+<p class="copy-note">文面はこの場で編集できます。言い回しを直してからコピーしてください。</p>
+<div class="template-row">
+<button class="btn-soft" onclick="insertMessageTemplate('early')">10分前案内</button>
+<button class="btn-soft" onclick="insertMessageTemplate('change')">変更確認</button>
+<button class="btn-soft" onclick="insertMessageTemplate('late')">遅れ連絡</button>
+<button class="btn-soft" onclick="insertMessageTemplate('thanks')">丁寧にする</button>
+<button class="btn-soft" onclick="insertMessageTemplate('first')">初回来店</button>
+</div>
+<div class="template-row">
+<button class="btn-accent" onclick="copyCurrentMessage()">編集後の文面をコピー</button>
+<button class="btn-soft" onclick="clearMessageBox()">クリア</button>
+</div>
+<div class="message" id="copy-message"></div>
+</section>
+
+
+</aside>
+</div>
+<div class="version">SALON / 独立公開DEMO R1 / 架空データのみ</div></div></div>
+</div>
+
+<dialog id="demoDialog"><h2 id="demoTitle"></h2><div id="demoBody"></div><p id="dialogMessage" role="status"></p><button id="demoClose" class="btn-soft" type="button">閉じる</button></dialog><script>// Independent demo model; no storage, network, or real identifiers.
+const dateStr=d=>`${d.getUTCFullYear()}-${String(d.getUTCMonth()+1).padStart(2,'0')}-${String(d.getUTCDate()).padStart(2,'0')}`;
+const parseDate=s=>new Date(s+'T00:00:00Z');
+const addDays=(s,n)=>{const d=parseDate(s);d.setUTCDate(d.getUTCDate()+n);return dateStr(d)};
+const addMonths=(s,n)=>{const d=parseDate(s),day=d.getUTCDate();d.setUTCDate(1);d.setUTCMonth(d.getUTCMonth()+n);const end=new Date(Date.UTC(d.getUTCFullYear(),d.getUTCMonth()+1,0)).getUTCDate();d.setUTCDate(Math.min(day,end));return dateStr(d)};
+const today=()=>new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Tokyo',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
+const validDate=s=>/^\d{4}-\d{2}-\d{2}$/.test(s)&&!isNaN(parseDate(s))&&dateStr(parseDate(s))===s;
+const validTime=t=>/^(?:[01]\d|2[0-3]):(?:00|30)$/.test(t);
+const fmtDate=s=>{const d=parseDate(s);return `${d.getUTCMonth()+1}月${d.getUTCDate()}日（${'日月火水木金土'[d.getUTCDay()]}）`};
+const timeOf=v=>String(v||'').split('T')[1]?.slice(0,5)||'--:--';
+const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+function createSalon(base=today(), clock=()=>Date.now()){
+ let rows=[],staffs=[],settings={},closed=[],serial=0;
+ function reset(){staffs=[{id:1,name:'スタッフA'},{id:2,name:'スタッフB'},{id:3,name:'スタッフC'}];settings={open_time:'10:00',close_time:'19:00',regular_holidays:''};closed=[];serial=0;rows=[];for(const [off,time,staff] of [[0,'10:00','スタッフA'],[0,'11:00','スタッフB'],[0,'14:00','スタッフA'],[1,'10:30','スタッフC'],[1,'15:00','スタッフB'],[3,'13:00','スタッフA'],[6,'16:00','スタッフC'],[12,'11:00','スタッフB']]){const id=++serial;rows.push({id,start_datetime:`${addDays(base,off)}T${time}:00`,staff_name:staff,customer_name:`DEMO お客様${id}`,memo:'架空予約・カット',status:'confirmed',source:'店頭'})}}
+ const isClosed=(date)=>closed.some(x=>x.closed_date===date)||settings.regular_holidays.split(',').includes(String(parseDate(date).getUTCDay()));
+ const slots=()=>{const m=t=>Number(t.slice(0,2))*60+Number(t.slice(3));let out=[];for(let i=m(settings.open_time);i<m(settings.close_time);i+=30)out.push(`${String(Math.floor(i/60)).padStart(2,'0')}:${String(i%60).padStart(2,'0')}`);return out};
+ const list=date=>rows.filter(x=>x.start_datetime.slice(0,10)===date).sort((a,b)=>a.start_datetime.localeCompare(b.start_datetime));
+ const count=(start,end)=>rows.filter(x=>x.start_datetime.slice(0,10)>=start&&x.start_datetime.slice(0,10)<=end).length;
+ const nextBusiness=date=>{for(let i=1;i<=60;i++){const d=addDays(date,i);if(!isClosed(d))return d}return ''};
+ function add(p){const {date,time,name,staff,memo='',source='店頭'}=p;if(!validDate(date)||date<base||date>addMonths(base,2)||!validTime(time)||Date.parse(`${date}T${time}:00+09:00`)<=clock())throw Error('未来の30分予約枠を選択してください。');if(isClosed(date)||!slots().includes(time))throw Error('休業日または営業時間外です。');if(!name.trim()||name.length>80)throw Error('架空のお客様名を入力してください。');const occupied=list(date).filter(x=>timeOf(x.start_datetime)===time);const available=staffs.filter(s=>!occupied.some(x=>x.staff_name===s.name));const assigned=staff==='お任せ'?available[0]?.name:available.find(s=>s.name===staff)?.name;if(!assigned)throw Error('担当スタッフの予約枠が埋まっています。');const id=++serial;rows.push({id,start_datetime:`${date}T${time}:00`,staff_name:assigned,customer_name:name.trim(),memo:memo.slice(0,300),status:'confirmed',source});return id}
+ function remove(id){if(!rows.some(x=>x.id===Number(id)))throw Error('予約がありません。');rows=rows.filter(x=>x.id!==Number(id))}
+ function saveSettings(open,close,days){if(!validTime(open)||!validTime(close)||open>=close||!Array.isArray(days)||days.some(x=>!/^[0-6]$/.test(x))||new Set(days).size===7)throw Error('営業時間・定休日を確認してください。');settings={open_time:open,close_time:close,regular_holidays:[...new Set(days)].join(',')};}
+ function closeDay(date,reason){if(!validDate(date)||date<base||date>addMonths(base,2))throw Error('過去または範囲外の日付は設定できません。');if(closed.some(x=>x.closed_date===date))throw Error('登録済みです。');closed.push({id:++serial,closed_date:date,reason:reason.slice(0,100)})}
+ function openDay(id){closed=closed.filter(x=>x.id!==Number(id))}
+ function addStaff(name){name=name.trim();if(!name||name.length>40||staffs.some(s=>s.name===name))throw Error('スタッフ名を確認してください。');staffs.push({id:++serial+100,name})}
+ function deleteStaff(id){const s=staffs.find(x=>x.id===Number(id));if(!s||staffs.length<=1||rows.some(x=>x.staff_name===s.name))throw Error('予約があるスタッフ・最後のスタッフは削除できません。');staffs=staffs.filter(x=>x.id!==Number(id))}
+ reset();return {list,count,slots,isClosed,nextBusiness,add,remove,saveSettings,closeDay,openDay,addStaff,deleteStaff,reset,base,get staffs(){return structuredClone(staffs)},get settings(){return structuredClone(settings)},get closed(){return structuredClone(closed)}}
+}
+
+const demoModel=createSalon();
+(()=>{let logged=false;const q=id=>document.getElementById(id);const clone=structuredClone;const requireLogin=()=>{if(!logged)throw Error('DEMOコードを入力してください。')};const data=date=>({settings:demoModel.settings,staffs:demoModel.staffs,closedDays:demoModel.closed,bookings:clone(demoModel.list(date))});window.SALON3={q,esc,clean:v=>String(v??'').trim(),today,dateStr,parseDate,addDays,addMonths,fmtDate,timeOf,fmtDateTime:v=>`${fmtDate(v.slice(0,10))} ${timeOf(v)}`,isEmbed:()=>false,isClosed:date=>({closed:demoModel.isClosed(date),reason:'休業日'}),nextBusiness:date=>demoModel.nextBusiness(date),slots:()=>demoModel.slots(),ownerToken:()=>'',ownerLogin:async code=>{if(code!=='1234')throw Error('DEMOコードは1234です。');logged=true},ownerLogout:async()=>{logged=false;demoModel.reset()},ownerBootstrap:async date=>{requireLogin();return data(date)},owner:async(path,opts)=>{requireLogin();const b=JSON.parse(opts.body||'{}');if(path==='/api/owner/bookings'&&opts.method==='POST'){demoModel.add({date:b.start_datetime.slice(0,10),time:b.start_datetime.slice(11,16),name:b.customer_name,staff:b.staff_name,memo:b.memo,source:'電話・店頭'});return {ok:true}}if(path==='/api/owner/bookings/delete'){demoModel.remove(b.booking_id);return {ok:true}}if(path==='/api/owner/demo-reset'){demoModel.reset();return {ok:true,message:'この画面の架空データだけ初期化しました。'}}throw Error('この操作は公開DEMOでは利用できません。')},authMessage:e=>e.message,demoBanner:()=>{}}})();
+</script><script>(() => {
+'use strict';
+const D=window.SALON3,q=D.q; let viewDate=D.parseDate(D.today()), settings=null,staffs=[],closedDays=[],bookings=[],nextBusinessDate='',currentMessage=''; const isIpad=location.pathname.endsWith('owner-ipad.html');
+function show(id,text,type='info'){const e=q(id);if(!e)return;e.textContent=text||'';e.className=`message${text?' show':''} ${type}`;}
+function hide(id){const e=q(id);if(e){e.textContent='';e.className='message';}}
+function setLimits(){const min=D.today(),max=D.addMonths(min,2);['view-date','manual-date'].forEach(id=>{const e=q(id);if(e){e.min=min;e.max=max;}})}
+function updateDateLabels(){const v=q('view-date')?.value,m=q('manual-date')?.value;if(q('view-date-ja'))q('view-date-ja').textContent=v?D.fmtDate(v):'日付を選択';if(q('manual-date-ja'))q('manual-date-ja').textContent=m?D.fmtDate(m):'予約日を選択';if(q('view-date-label'))q('view-date-label').textContent=v?D.fmtDate(v):'今日';}
+function applyState(data){settings=data.settings||settings;staffs=data.staffs||staffs;closedDays=data.closedDays||closedDays;bookings=data.bookings||[];renderManualStaffOptions();}
+async function getDateData(date){return D.ownerBootstrap(date);}
+async function loginOwner(){const input=q('admin-code'),msg=q('login-message');if(msg)msg.textContent='';try{await D.ownerLogin(input?.value||'');await enterOwner();}catch(e){if(msg)msg.textContent=D.authMessage(e)}}
+async function logoutOwner(){await D.ownerLogout();clearMessageBox();clearManualForm();q('admin-code').value='';if(q('app-view'))q('app-view').style.display='none';if(q('login-view'))q('login-view').style.display='grid';}
+async function enterOwner(){viewDate=D.parseDate(D.today());calDate=D.today();calMode='month';if(q('login-view'))q('login-view').style.display='none';if(q('app-view'))q('app-view').style.display='block';setLimits();q('view-date').value=D.today();q('manual-date').value=D.today();updateDateLabels();await checkApi();await refreshAll();const v=new URLSearchParams(location.search).get('view');if(v)route(v);}
+async function checkApi(){q('api-status').textContent='独立DEMO / 通信なし';}
+async function refreshAll(){try{await loadBookingsForViewDate();await loadSummary();if(q('todo-list'))await loadTodos();}catch(e){show('date-status',e.message,'err')}}
+async function loadBookingsForViewDate(){const date=D.dateStr(viewDate);q('view-date').value=date;if(q('manual-date'))q('manual-date').value=date;updateDateLabels();const data=await getDateData(date);applyState(data);renderDateStatus(date,D.isClosed(date,settings,closedDays),bookings.length);renderBookings();renderCalendar();}
+function renderDateStatus(date,status,count){show('date-status',`${D.fmtDate(date)}：${status.closed?status.reason:'営業日'} / 予約 ${count}件`,status.closed?'err':'info')}
+function renderBookings(){const root=q('booking-list');if(!root)return;if(!bookings.length){root.innerHTML='<div class="empty">この日の予約はまだありません。</div>';return;}root.innerHTML=bookings.map(b=>bookingCardHtml(b)).join('')}
+function bookingCardHtml(b){const demo=D.isEmbed()||b._demo;const name=demo?'予約あり':(b.customer_name||'未入力');const memo=demo?'個人情報は製品紹介DEMOでは表示しません。':(String(b.memo||'').replace('【DEMO】','')||'メモなし');return `<div class="booking-card"><div class="time-box">${D.esc(D.timeOf(b.start_datetime))}</div><div><div class="booking-name">${D.esc(name)}${demo?'':' 様'}</div><div class="booking-meta">担当：${D.esc(b.staff_name||'お任せ')}</div><div class="booking-memo">📝 ${D.esc(memo)}</div>${demo?'':`<div class="booking-actions"><button class="btn-accent" onclick="makeLineMessage(${Number(b.id)})">文面作成</button><button class="btn-soft" onclick="fillManualFromBooking(${Number(b.id)})">同じ内容で予約</button><button class="btn-danger" onclick="deleteBooking(${Number(b.id)})">削除</button></div>`}</div></div>`}
+async function loadSummary(){const today=D.today();const base=await getDateData(today);settings=base.settings;staffs=base.staffs;closedDays=base.closedDays;const todayRows=base.bookings||[];if(q('today-count'))q('today-count').textContent=String(todayRows.length);if(q('today-note'))q('today-note').textContent=D.fmtDate(today);nextBusinessDate=D.nextBusiness(today,settings,closedDays);if(nextBusinessDate){const n=await getDateData(nextBusinessDate);if(q('next-count'))q('next-count').textContent=String((n.bookings||[]).length);if(q('next-note'))q('next-note').textContent=D.fmtDate(nextBusinessDate)}if(q('staff-count'))q('staff-count').textContent=String(staffs.length);if(q('staff-note'))q('staff-note').textContent=staffs.length?staffs.map(s=>s.name).join('・'):'スタッフ未登録';if(q('future-count')){const dates=[0,1,2,3,4,5,6].map(n=>D.addDays(today,n));const data=await Promise.all(dates.map(d=>getDateData(d).catch(()=>({bookings:[]}))));q('future-count').textContent=String(data.reduce((s,x)=>s+(x.bookings||[]).length,0));const note=q('future-count').nextElementSibling;if(note)note.textContent='直近7日間の予約数';}}
+async function loadTodos(){const root=q('todo-list');if(!root)return;const data=await getDateData(D.today());const rows=data.bookings||[];if(q('todo-date-label'))q('todo-date-label').textContent=D.fmtDate(D.today());if(!rows.length){root.innerHTML='<div class="empty">今日の予約はありません。</div>';return;}root.innerHTML=rows.slice(0,8).map(b=>`<div class="todo-item"><div class="todo-head">${D.esc(D.timeOf(b.start_datetime))} ${D.esc(D.isEmbed()?'予約あり':b.customer_name||'')}</div><div>${D.esc(b.staff_name||'お任せ')}</div></div>`).join('')}
+function renderManualStaffOptions(){const sel=q('manual-staff');if(!sel)return;const old=sel.value||'お任せ';sel.innerHTML='<option value="お任せ">お任せ</option>';staffs.forEach(s=>{const o=document.createElement('option');o.value=s.name;o.textContent=s.name;sel.appendChild(o)});if([...sel.options].some(o=>o.value===old))sel.value=old;}
+function buildTimeOptions(){const sel=q('manual-time');if(!sel||!settings)return;const old=sel.value;sel.innerHTML='<option value="">時間を選択</option>'+D.slots(settings).map(t=>`<option value="${t}">${t}</option>`).join('');if([...sel.options].some(o=>o.value===old))sel.value=old;}
+async function addManualBooking(){if(D.isEmbed()){alert('製品紹介DEMOでは予約登録は実行されません。');return;}const date=q('manual-date')?.value,time=q('manual-time')?.value,name=q('manual-name')?.value.trim(),staff=q('manual-staff')?.value||'お任せ',memo=q('manual-memo')?.value.trim()||'';if(!date||!time||!name){show('manual-message','予約日・時間・お客様名を入力してください。','err');return;}const btn=q('manual-save');if(btn)btn.disabled=true;try{await D.owner('/api/owner/bookings',{method:'POST',body:JSON.stringify({customer_name:name,staff_name:staff,memo,start_datetime:`${date}T${time}:00`})});clearManualForm(false);show('manual-message',`${D.fmtDate(date)} ${time} に予約を追加しました（模擬）。`,'ok');viewDate=D.parseDate(date);calDate=date;await refreshAll()}catch(e){show('manual-message',e.message,'err')}finally{if(btn)btn.disabled=false}}
+function clearManualForm(clearDate=true){if(clearDate&&q('manual-date'))q('manual-date').value=D.dateStr(viewDate);if(q('manual-time'))q('manual-time').value='';if(q('manual-name'))q('manual-name').value='';if(q('manual-staff'))q('manual-staff').value='お任せ';if(q('manual-memo'))q('manual-memo').value='';hide('manual-message');updateDateLabels()}
+function addMemoTemplate(t){const e=q('manual-memo');if(!e)return;e.value=e.value?`${e.value} / ${t}`:t;e.focus()}
+async function deleteBooking(id){if(D.isEmbed())return;if(!confirm('この予約を削除しますか？'))return;try{await D.owner('/api/owner/bookings/delete',{method:'POST',body:JSON.stringify({booking_id:id})});await refreshAll()}catch(e){alert(e.message)}}
+function fillManualFromBooking(id){const b=bookings.find(x=>Number(x.id)===Number(id));if(!b)return;const [date,time='']=String(b.start_datetime).split('T');q('manual-date').value=date;q('manual-time').value=time.slice(0,5);q('manual-name').value=b.customer_name||'';q('manual-staff').value=b.staff_name||'お任せ';q('manual-memo').value=String(b.memo||'').replace('【DEMO】','');updateDateLabels();q('manual-name').focus()}
+function makeLineMessage(id){const b=bookings.find(x=>Number(x.id)===Number(id));if(!b)return;currentMessage=`${b.customer_name||'お客様'} 様\nご予約ありがとうございます。\n${D.fmtDateTime(b.start_datetime)}\n担当：${b.staff_name||'お任せ'}\nよろしくお願いいたします。`;const out=q('copy-output');if(out){out.style.display='block';out.value=currentMessage;}if(q('copy-help'))q('copy-help').style.display='none';show('copy-message','LINE文面を作成しました。編集してからコピーできます。','ok')}
+function insertMessageTemplate(kind){const map={first:'ご予約ありがとうございます。',change:'ご予約内容の変更を承りました。',early:'少し早めにご案内できます。',late:'ご案内が少し遅れる可能性があります。',thanks:'本日はご来店ありがとうございました。'};const out=q('copy-output');if(!out||out.style.display==='none'){show('copy-message','先に予約カードの「文面作成」を押してください。','err');return;}out.value=`${out.value.trim()}\n${map[kind]||''}`.trim();currentMessage=out.value;show('copy-message','文面に追記しました。','ok')}
+function updateCurrentMessageFromEditor(){const out=q('copy-output');if(out)currentMessage=out.value}
+async function copyCurrentMessage(){const out=q('copy-output'),text=(out?.value||currentMessage).trim();if(!text){show('copy-message','先に文面を作成してください。','err');return;}try{await navigator.clipboard.writeText(text);show('copy-message','LINE文面をコピーしました。','ok')}catch{out?.select();document.execCommand('copy');show('copy-message','LINE文面をコピーしました。','ok')}}
+function clearMessageBox(){currentMessage='';if(q('copy-output')){q('copy-output').value='';q('copy-output').style.display='none'}if(q('copy-help'))q('copy-help').style.display='block';hide('copy-message')}
+async function copyText(text,msg='コピーしました。'){try{await navigator.clipboard.writeText(text);show('copy-message',msg,'ok')}catch{}}
+function moveDate(n){viewDate=D.parseDate(D.addDays(D.dateStr(viewDate),n));calDate=D.dateStr(viewDate);loadBookingsForViewDate()}
+function setViewDateFromInput(){const v=q('view-date')?.value;if(!v)return;viewDate=D.parseDate(v);calDate=v;loadBookingsForViewDate()}
+function goToday(){viewDate=D.parseDate(D.today());calDate=D.today();loadBookingsForViewDate()}
+function goTomorrow(){viewDate=D.parseDate(D.addDays(D.today(),1));loadBookingsForViewDate()}
+function goNextBusinessDay(){if(!nextBusinessDate)return;viewDate=D.parseDate(nextBusinessDate);calDate=nextBusinessDate;loadBookingsForViewDate()}
+function scrollToManualForm(){q('manual-section')?.scrollIntoView({behavior:'smooth',block:'start'})}
+function scrollToTop(){window.scrollTo({top:0,behavior:'smooth'})}
+async function resetDemoData(){if(D.isEmbed()){alert('製品紹介DEMOではデータ変更を実行しません。');return;}if(!confirm('営業前DEMOデータを準備しますか？'))return;const btn=q('reset-btn');if(btn)btn.disabled=true;try{const r=await D.owner('/api/owner/demo-reset',{method:'POST',body:'{}'});show('reset-message',r.message||'営業前DEMOデータを準備しました。','ok');await refreshAll()}catch(e){show('reset-message',e.message,'err')}finally{if(btn)btn.disabled=false}}
+async function openUrl(path){route(path==='staff.html'?'staff':'settings');}
+async function init(){D.demoBanner();const input=q('admin-code');input?.addEventListener('keydown',e=>{if(e.key==='Enter')loginOwner()});if(D.isEmbed()){await enterOwner();return;}if(D.ownerToken()){try{await D.ownerSession();await enterOwner();return}catch{D.setOwnerToken('')}}if(q('login-view'))q('login-view').style.display='grid';}
+Object.assign(window,{loginOwner,logoutOwner,refreshAll,addManualBooking,clearManualForm,addMemoTemplate,deleteBooking,fillManualFromBooking,makeLineMessage,insertMessageTemplate,updateCurrentMessageFromEditor,copyCurrentMessage,clearMessageBox,copyText,moveDate,setViewDateFromInput,goToday,goTomorrow,goNextBusinessDay,scrollToManualForm,scrollToTop,resetDemoData,openUrl,updateDateLabels});
+const oldApply=applyState;applyState=(data)=>{oldApply(data);buildTimeOptions();};
+let calMode='month',calDate=D.today();
+const demoQ=id=>document.getElementById(id), dlg=demoQ('demoDialog'), body=demoQ('demoBody');
+function demoScroll(id){demoQ(id)?.scrollIntoView({block:'start',behavior:'auto'});}
+function chooseDate(date){viewDate=D.parseDate(date);calDate=date;return loadBookingsForViewDate().then(()=>{renderCalendar();demoScroll('booking-section')});}
+function renderCalendar(){const d=parseDate(calDate), first=calDate.slice(0,7)+'-01', end=addDays(addMonths(first,1),-1), weekdays=['日','月','火','水','木','金','土'];let days=[];if(calMode==='month'){let start=addDays(first,-parseDate(first).getUTCDay());days=Array.from({length:42},(_,i)=>addDays(start,i));}else if(calMode==='week'){let start=addDays(calDate,-d.getUTCDay());days=Array.from({length:7},(_,i)=>addDays(start,i));}else days=[calDate];const lo=calMode==='month'?first:days[0],hi=calMode==='month'?end:days.at(-1);demoQ('calTitle').textContent=calMode==='month'?`${calDate.slice(0,4)}年${Number(calDate.slice(5,7))}月`:calMode==='week'?`${fmtDate(lo)}〜${fmtDate(hi)}`:fmtDate(calDate);demoQ('calCount').textContent=`期間内 ${demoModel.count(lo,hi)}件`;demoQ('calGrid').className='cal-grid '+(calMode==='day'?'cal-day':'');demoQ('calGrid').innerHTML=(calMode==='day'?'':weekdays.map(w=>`<span class="cal-weekday">${w}</span>`).join(''))+days.map(date=>{const n=demoModel.list(date).length,closed=demoModel.isClosed(date);return `<button type="button" data-cal-date="${date}" class="cal-cell ${calMode==='month'&&date.slice(0,7)!==calDate.slice(0,7)?'outside':''} ${date===D.dateStr(viewDate)?'selected':''}"><b>${Number(date.slice(8))}日</b><span>${n}件</span>${closed?'<small>休業</small>':''}</button>`}).join('');document.querySelectorAll('[data-cal-mode]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.calMode===calMode)));}
+function changeCal(n){calDate=calMode==='month'?addMonths(calDate,n):addDays(calDate,n*(calMode==='week'?7:1));renderCalendar();}
+function openDialog(kind){const title=demoQ('demoTitle');body.innerHTML='';title.textContent={staff:'スタッフ予約確認',settings:'店舗設定・スタッフ管理',customer:'お客様予約体験（模擬）',guide:'操作ガイド'}[kind];if(kind==='guide'){body.innerHTML='<p>集計カードから予約一覧へ移動し、戻るボタンでダッシュボードへ。月・週・日カレンダーで日付を選べます。</p><p>電話・店頭予約、スタッフ別確認、店舗設定、LINE文面の編集を架空データで体験できます。</p><p>本番API通信・実予約・LINE送信はありません。再読込またはDEMO終了でデータは初期状態に戻ります。</p>';}if(kind==='staff'){body.innerHTML=`<label>日付<input type="date" id="staffDate" value="${D.dateStr(viewDate)}"></label><label>担当<select id="staffSelect"><option value="">全員</option>${demoModel.staffs.map(s=>`<option>${esc(s.name)}</option>`).join('')}</select></label><div id="staffRows"></div>`;const paint=()=>{const rows=demoModel.list(demoQ('staffDate').value).filter(x=>!demoQ('staffSelect').value||x.staff_name===demoQ('staffSelect').value);demoQ('staffRows').innerHTML=`<p>${rows.length}件</p>`+rows.map(x=>`<div class="demo-item">${esc(timeOf(x.start_datetime))} ｜ ${esc(x.customer_name)} ｜ ${esc(x.staff_name)}</div>`).join('')};demoQ('staffDate').onchange=demoQ('staffSelect').onchange=paint;paint();}if(kind==='settings'){const s=demoModel.settings;body.innerHTML=`<form id="settingForm"><label>開店<input type="time" id="settingOpen" step="1800" value="${s.open_time}" required></label><label>閉店<input type="time" id="settingClose" step="1800" value="${s.close_time}" required></label><p>定休日</p><div class="demo-holidays">${[...('日月火水木金土')].map((w,i)=>`<label><input type="checkbox" name="holiday" value="${i}" ${s.regular_holidays.split(',').includes(String(i))?'checked':''}>${w}</label>`).join('')}</div><button class="btn-ok" type="submit">設定を模擬保存</button></form><hr><h3>臨時休業</h3><form id="closeForm"><input id="closeDate" type="date" min="${D.today()}" max="${D.addMonths(D.today(),2)}" required><input id="closeReason" placeholder="休業理由（架空）"><button type="submit">追加</button></form>${demoModel.closed.map(x=>`<div class="demo-item">${esc(x.closed_date)} ${esc(x.reason)} <button type="button" data-open-day="${x.id}">解除</button></div>`).join('')}<hr><h3>スタッフ管理</h3><form id="staffForm"><input id="staffName" maxlength="40" placeholder="架空スタッフ名" required><button type="submit">追加</button></form>${demoModel.staffs.map(x=>`<div class="demo-item">${esc(x.name)} <button type="button" data-del-staff="${x.id}">削除</button></div>`).join('')}`;const update=async fn=>{try{fn();await refreshAll();openDialog('settings');demoQ('dialogMessage').textContent='模擬保存しました。'}catch(e){demoQ('dialogMessage').textContent=e.message}};demoQ('settingForm').onsubmit=e=>{e.preventDefault();update(()=>demoModel.saveSettings(demoQ('settingOpen').value,demoQ('settingClose').value,[...body.querySelectorAll('[name=holiday]:checked')].map(x=>x.value)))};demoQ('closeForm').onsubmit=e=>{e.preventDefault();update(()=>demoModel.closeDay(demoQ('closeDate').value,demoQ('closeReason').value))};demoQ('staffForm').onsubmit=e=>{e.preventDefault();update(()=>demoModel.addStaff(demoQ('staffName').value))};body.querySelectorAll('[data-open-day]').forEach(b=>b.onclick=()=>update(()=>demoModel.openDay(b.dataset.openDay)));body.querySelectorAll('[data-del-staff]').forEach(b=>b.onclick=()=>update(()=>demoModel.deleteStaff(b.dataset.delStaff)));}if(kind==='customer'){body.innerHTML=`<p>LINE予約の簡易体験です。実際のLINE本人認証・通知は行いません。</p><form id="customerForm"><label>予約日<input type="date" id="customerDate" min="${D.today()}" max="${D.addMonths(D.today(),2)}" value="${D.addDays(D.today(),1)}" required></label><label>受取・来店時間<select id="customerTime">${demoModel.slots().map(t=>`<option>${t}</option>`).join('')}</select></label><label>担当<select id="customerStaff"><option>お任せ</option>${demoModel.staffs.map(s=>`<option>${esc(s.name)}</option>`).join('')}</select></label><label>架空のお客様名<input id="customerName" value="DEMO お客様" maxlength="80" required></label><button type="submit" class="btn-ok">模擬予約する</button></form>`;demoQ('customerForm').onsubmit=async e=>{e.preventDefault();try{const date=demoQ('customerDate').value;demoModel.add({date,time:demoQ('customerTime').value,staff:demoQ('customerStaff').value,name:demoQ('customerName').value,source:'LINE'});await chooseDate(date);await refreshAll();demoQ('dialogMessage').textContent='模擬予約を登録しました。オーナー画面に反映済みです。'}catch(e){demoQ('dialogMessage').textContent=e.message}};}demoQ('dialogMessage').textContent='';if(!dlg.open)dlg.showModal();}
+function route(v){if(v==='owner'){demoScroll('demo-top');return}if(v==='calendar'){demoScroll('calendar-panel');return}if(v==='reception'){demoScroll('manual-section');return}if(v==='line'){demoScroll('line-section');return}if(['staff','settings','customer','guide'].includes(v))openDialog(v);}
+document.querySelectorAll('[data-view]').forEach(b=>b.onclick=()=>route(b.dataset.view));document.querySelectorAll('[data-cal-mode]').forEach(b=>b.onclick=()=>{calMode=b.dataset.calMode;renderCalendar()});demoQ('calPrev').onclick=()=>changeCal(-1);demoQ('calNext').onclick=()=>changeCal(1);demoQ('calToday').onclick=()=>{calDate=D.today();renderCalendar()};demoQ('calGrid').onclick=e=>{const b=e.target.closest('[data-cal-date]');if(b)chooseDate(b.dataset.calDate)};demoQ('demoBack').onclick=()=>demoScroll('demo-top');demoQ('demoClose').onclick=()=>dlg.close();demoQ('demoReset').onclick=async()=>{demoModel.reset();clearMessageBox();viewDate=D.parseDate(D.today());calDate=D.today();await refreshAll();show('date-status','架空データを初期化しました。','ok')};document.querySelectorAll('[data-summary]').forEach(b=>{b.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();b.click()}};b.onclick=()=>{const k=b.dataset.summary;if(k==='staff')route('staff');else if(k==='future'){calDate=D.today();calMode='week';renderCalendar();route('calendar')}else chooseDate(k==='next'?(nextBusinessDate||D.today()):D.today())}});
+
+init();
+})();
+</script></body>
+</html>
