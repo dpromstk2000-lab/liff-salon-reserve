@@ -1,10 +1,12 @@
 from playwright.sync_api import sync_playwright
 from pathlib import Path
-import json,traceback,fitz
+import json,traceback
+import pymupdf as fitz
 E=Path('salon-r13c-evidence'); E.mkdir(exist_ok=True); base='http://127.0.0.1:8765/'; results=[];errors=[];blocked=[];writes=[]
 def test(name,fn):
  try: fn();results.append([name,'PASS']);print('PASS',name,flush=True)
- except Exception as e:results.append([name,'FAIL',str(e)]);print('FAIL',name,str(e)[:240],flush=True)
+ except Exception as e:
+  msg=repr(e);results.append([name,'FAIL',msg]);print('FAIL',name,msg[:500],flush=True);traceback.print_exc()
 def route(r):
  if r.request.method not in ('GET','HEAD'): writes.append([r.request.method,r.request.url]);r.abort()
  elif r.request.url.startswith(base):r.continue_()
@@ -42,7 +44,26 @@ with sync_playwright() as pw:
   test('guide-'+role,guides)
   for detail in [False,True]:
    def prints():
-    p.goto(base+'salon-support-print-r13c.html?role='+role);p.locator('#detail' if detail else '#quick').click();p.evaluate('window.print=()=>{window.__printed=(window.__printed||0)+1}');p.locator('#print').click();assert p.evaluate('window.__printed')==1;f=E/f'{role}-{ "detail" if detail else "quick"}.pdf';p.pdf(path=str(f),prefer_css_page_size=True,print_background=True);doc=fitz.open(f);assert len(doc)>=1;assert all(abs(pg.rect.width-595)<3 and abs(pg.rect.height-842)<3 for pg in doc);assert detail or len(doc)==1;assert all(len(pg.get_text().strip())>20 for pg in doc);assert 'FAQ' in ''.join(pg.get_text() for pg in doc);doc.close()
+    p.goto(base+'salon-support-print-r13c.html?role='+role)
+    p.locator('#detail' if detail else '#quick').click()
+    # Explicit function body with numeric return: evaluate must not auto-invoke the installed spy.
+    before=p.evaluate('() => { window.__printed=0; window.print=()=>{window.__printed+=1}; return window.__printed; }')
+    assert before==0, f'print spy initial count: {before}'
+    p.locator('#print').click()
+    after=p.evaluate('window.__printed')
+    assert after==1, f'print click count: expected 1, got {after}'
+    f=E/f'{role}-{ "detail" if detail else "quick"}.pdf'
+    p.evaluate('() => document.fonts.ready.then(() => true)')
+    p.pdf(path=str(f),prefer_css_page_size=True,print_background=True)
+    with fitz.open(f) as doc:
+     assert len(doc)>=1, 'PDF is empty'
+     sizes=[(round(pg.rect.width,2),round(pg.rect.height,2)) for pg in doc]
+     assert all(abs(w-595)<3 and abs(h-842)<3 for w,h in sizes), f'PDF is not A4: {sizes}'
+     assert detail or len(doc)==1, f'Quick manual must be 1 page, got {len(doc)}'
+     texts=[pg.get_text().strip() for pg in doc]
+     assert all(len(t)>20 for t in texts), f'Blank or sparse PDF page: {[len(t) for t in texts]}'
+     assert 'FAQ' in ''.join(texts), 'FAQ missing from extracted PDF text'
+     print('PDF',f.name,'pages',len(doc),'sizes',sizes,flush=True)
    test('print-'+role+('-detail' if detail else '-quick'),prints)
  c.close();b.close()
 (E/'qa.json').write_text(json.dumps({'results':results,'errors':errors,'blocked':blocked,'writes':writes},ensure_ascii=False,indent=2));print('TOTAL',len(results),sum(x[1]=='PASS' for x in results),'errors',errors,'writes',writes,flush=True)
