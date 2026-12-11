@@ -1,0 +1,40 @@
+name: SALON R13C isolated support QA
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, salon-r13c-qa]
+    paths:
+      - 'owner-demo.html'
+      - 'salon-*r13c*'
+      - 'salon-r13c-isolated-qa.py'
+      - '.github/workflows/salon-r13c-support-qa.yml'
+permissions:
+  contents: read
+jobs:
+  isolated-qa:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install browser QA tools
+        run: |
+          python -m pip install playwright pymupdf
+          python -m playwright install --with-deps chromium
+          sudo apt-get update -qq
+          sudo apt-get install -y fonts-noto-cjk
+      - name: Isolated local QA (no production writes or deploy)
+        run: |
+          python -m http.server 8765 --bind 127.0.0.1 > server.log 2>&1 &
+          for i in $(seq 1 20); do curl -fsS http://127.0.0.1:8765/owner-demo.html >/dev/null && break; sleep 1; done
+          python salon-r13c-isolated-qa.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: salon-r13c-evidence-${{ github.sha }}
+          path: |
+            salon-r13c-evidence/
+            server.log
+          if-no-files-found: warn
