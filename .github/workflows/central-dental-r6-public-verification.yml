@@ -1,0 +1,51 @@
+name: CENTRAL DENTAL R6 published static verification
+on:
+  push:
+    branches: [central-capture-salon-20261217]
+    paths:
+      - .github/workflows/central-dental-r6-public-verification.yml
+permissions:
+  contents: read
+jobs:
+  public-readonly:
+    if: github.repository == 'dpromstk2000-lab/liff-salon-reserve' && github.ref == 'refs/heads/central-capture-salon-20261217'
+    runs-on: ubuntu-22.04
+    timeout-minutes: 8
+    steps:
+      - name: Check published static files (GET only)
+        run: |
+          python3 - <<'PY_VERIFY'
+          import hashlib,json,os,time,urllib.request,urllib.error
+          from pathlib import Path
+          BASE='https://dpromstk2000-lab.github.io/DEGITAL-QR/'
+          SHA='76f243b06f0eec4956b913a38459cb08b9043ba9'
+          EXPECTED={'admin.html': '3deb49e72d91bdaf21f08b93e9e6e97f021799955ad7e09cfc259c0279b2fb6c', 'dental-qr-local.js': '6f1dc09d1d9a0d73c87384b7eee662026eb7764add1d3e8d8377819ba05052f2', 'dental-qrcode-generator-1.4.4.js': '18ae399f81182bc9de916e9c77b195df20cc58d6f2d55a62b085a299f1bf1780', 'dental-qrcode-generator-LICENSE.txt': '3a850fa5f08101db6f40676c2786e10bd2cd5fff7b12ffdf1e0c434d4e49d90c', 'doctor.html': '9b2204271d0cedf0a417bff56a0bc79a550fdc444cb919353d515bd2e33b47cf', 'member.html': 'cd6847ba5b8287af4c62a5039c76d7b03c1e86fb378db32ae8565013d547ae86', 'scan-pc.html': '70d9e2fd72465e69602308abe0613302349ffcf5edd47f7f64a019e06b0c6bf8'}
+          class NoRedirect(urllib.request.HTTPRedirectHandler):
+              def redirect_request(self,*args,**kwargs): return None
+          http=urllib.request.build_opener(NoRedirect())
+          results=[]
+          for name,expected in list(EXPECTED.items())+[('',None),('demo-guide.html',None),('dental-r13c-demo.html',None)]:
+              row={'file':name or '/', 'expected_sha256':expected}
+              for attempt in range(3):
+                  try:
+                      url=BASE+name+'?dpro_release='+SHA
+                      req=urllib.request.Request(url,headers={'Cache-Control':'no-cache','User-Agent':'DPRO-DENTAL-R6-public-static-verification'})
+                      with http.open(req,timeout=20) as r:
+                          payload=r.read(); actual=hashlib.sha256(payload).hexdigest()
+                          assert r.status==200 and r.geturl()==url and payload
+                          row.update(status=r.status,sha256=actual,bytes=len(payload),result='PASS' if not expected or actual==expected else 'FAIL')
+                      if row['result']=='PASS': break
+                  except Exception as e: row.update(result='FAIL',error=str(e))
+                  if attempt<2: time.sleep(3)
+              results.append(row); print(name or '/',row['result'],flush=True)
+          report={'sha':SHA,'scope':'read-only public static HTTP GET, no browser/API/auth/patient tokens or writes','checks':results,'pass':sum(r['result']=='PASS' for r in results),'fail':sum(r['result']!='PASS' for r in results)}
+          Path('dental-r6-public-evidence.json').write_text(json.dumps(report,ensure_ascii=False,indent=2))
+          assert report['fail']==0
+          PY_VERIFY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: DENTAL-R6-PUBLIC-VERIFICATION
+          path: dental-r6-public-evidence.json
+          if-no-files-found: error
+          retention-days: 7
