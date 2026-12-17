@@ -1,0 +1,204 @@
+name: CENTRAL SALON isolated proposal capture
+on:
+  push:
+    branches:
+      - central-capture-salon-20261217
+    paths:
+      - .github/workflows/central-salon-proposal-capture.yml
+permissions:
+  contents: read
+concurrency:
+  group: central-salon-capture
+  cancel-in-progress: false
+jobs:
+  capture:
+    if: github.repository == 'dpromstk2000-lab/liff-salon-reserve' && github.ref == 'refs/heads/central-capture-salon-20261217'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Checkout fixed source only
+        uses: actions/checkout@v4
+        with:
+          ref: 3db2cdfc54585840ad99d965239ab71de0622b94
+          path: source
+          persist-credentials: false
+      - name: Verify SHA and prepare browser dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git -C source rev-parse HEAD)" = "3db2cdfc54585840ad99d965239ab71de0622b94"
+          test -f source/owner-demo.html
+          python -m pip install playwright==1.55.0
+          python -m playwright install --with-deps chromium
+          sudo apt-get update -qq
+          sudo apt-get install -y fonts-noto-cjk iproute2 util-linux
+      - name: Stage isolated capture script
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/central-salon-evidence"
+          cat > "$RUNNER_TEMP/central-salon-capture.py" <<'PY_CAPTURE'
+          import datetime, functools, hashlib, http.server, json, os, pathlib, threading, traceback
+          from playwright.sync_api import sync_playwright, expect
+
+          SOURCE=pathlib.Path(os.environ["CAPTURE_SOURCE"]).resolve()
+          OUT=pathlib.Path(os.environ["CAPTURE_OUT"]).resolve()
+          OUT.mkdir(parents=True,exist_ok=True)
+          SHA="3db2cdfc54585840ad99d965239ab71de0622b94"
+          # Serve only the checked-out static source, on loopback inside the isolated namespace.
+          server=http.server.ThreadingHTTPServer(("127.0.0.1",0),functools.partial(http.server.SimpleHTTPRequestHandler,directory=str(SOURCE)))
+          threading.Thread(target=server.serve_forever,daemon=True).start()
+          BASE=f"http://127.0.0.1:{server.server_port}/"
+          screens=[]; requests=[]; blocked=[]; errors=[]; tests=[]
+          def audit(route):
+              r=route.request
+              # No production network and no HTTP mutations even on loopback.
+              record={"method":r.method,"url":r.url}
+              requests.append(record)
+              if r.method in ("GET","HEAD") and r.url.startswith(BASE):
+                  route.continue_()
+              else:
+                  blocked.append(record)
+                  route.abort()
+          def save(p,name,role,anchor=None):
+              if anchor:
+                  p.locator(anchor).scroll_into_view_if_needed()
+              p.evaluate("() => document.fonts.ready.then(()=>true)")
+              f=OUT/(name+".png")
+              p.screenshot(path=str(f),animations="disabled")
+              screens.append({"file":f.name,"sha256":hashlib.sha256(f.read_bytes()).hexdigest(),"source_sha":SHA,
+                              "role":role,"route":p.url,"viewport":p.viewport_size,
+                              "utc":datetime.datetime.now(datetime.timezone.utc).isoformat(),"mode":"fixed source independent demo; local fictional records only"})
+          def check(name,fn):
+              try:
+                  fn()
+                  tests.append({"name":name,"result":"PASS"})
+              except Exception as e:
+                  tests.append({"name":name,"result":"FAIL","error":repr(e)})
+                  traceback.print_exc()
+                  raise
+          def nav(p,k):
+              p.locator(f'.demo-sidebar [data-view="{k}"]').click()
+          def login(p):
+              p.goto(BASE+"owner-demo.html",wait_until="domcontentloaded")
+              p.locator("#admin-code").fill("1234")
+              p.get_by_role("button",name="開く",exact=True).click()
+              expect(p.locator("#app-view")).to_be_visible()
+              expect(p.locator("#today-count")).to_have_text("3")
+              expect(p.locator("#api-status")).to_have_text("独立DEMO / 通信なし")
+          def close_dialog(p):
+              p.locator("#demoClose").click()
+              expect(p.locator("#demoDialog")).not_to_be_visible()
+          try:
+              with sync_playwright() as pw:
+                  b=pw.chromium.launch(headless=True,args=["--no-sandbox"])
+                  for width,height in [(1440,1000),(1024,900),(768,1024),(390,844),(320,740)]:
+                      context=b.new_context(viewport={"width":width,"height":height},device_scale_factor=1,
+                                            locale="ja-JP",timezone_id="Asia/Tokyo",service_workers="block")
+                      context.route("**/*",audit)
+                      p=context.new_page()
+                      p.on("pageerror",lambda e:errors.append(str(e)))
+                      p.set_default_timeout(8000)
+                      tag=str(width)
+                      check("login-"+tag,lambda:login(p))
+                      save(p,"owner-dashboard-"+tag,"owner demo")
+                      def calendar():
+                          nav(p,"calendar")
+                          p.locator('[data-cal-mode="week"]').click()
+                          expect(p.locator('[data-cal-mode="week"]')).to_have_attribute("aria-pressed","true")
+                          save(p,"calendar-week-"+tag,"owner demo","#calendar-panel")
+                      check("calendar-"+tag,calendar)
+                      def reception():
+                          nav(p,"reception")
+                          expect(p.locator("#manual-name")).to_be_visible()
+                          save(p,"reception-"+tag,"owner demo","#manual-section")
+                      check("reception-"+tag,reception)
+                      def staff():
+                          nav(p,"staff")
+                          expect(p.locator("#demoDialog")).to_be_visible()
+                          expect(p.locator("#staffRows")).to_contain_text("件")
+                          p.locator("#staffSelect").select_option(label="スタッフA")
+                          expect(p.locator("#staffRows")).to_contain_text("スタッフA")
+                          save(p,"staff-"+tag,"staff view within independent demo")
+                          close_dialog(p)
+                      check("staff-"+tag,staff)
+                      def customer():
+                          nav(p,"customer")
+                          expect(p.locator("#customerForm")).to_be_visible()
+                          expect(p.locator("#customerStaff")).to_be_visible()
+                          save(p,"customer-"+tag,"customer simulation within independent demo")
+                          close_dialog(p)
+                      check("customer-"+tag,customer)
+                      def settings():
+                          nav(p,"settings")
+                          expect(p.locator("#settingForm")).to_be_visible()
+                          expect(p.locator("#staffForm")).to_be_visible()
+                          save(p,"settings-"+tag,"owner demo")
+                          close_dialog(p)
+                      check("settings-"+tag,settings)
+                      if width==1440:
+                          def booking_cycle():
+                              nav(p,"customer")
+                              p.locator("#customerName").fill("架空撮影QA予約")
+                              p.locator("#customerStaff").select_option(label="スタッフA")
+                              # Tomorrow, choose an unoccupied time for this employee.
+                              p.locator("#customerTime").select_option("10:00")
+                              p.locator("#customerForm button[type=submit]").click()
+                              expect(p.locator("#dialogMessage")).to_contain_text("模擬予約を登録")
+                              save(p,"customer-saved","customer simulation within independent demo")
+                              close_dialog(p)
+                              row=p.locator(".booking-card").filter(has_text="架空撮影QA予約")
+                              expect(row).to_have_count(1)
+                              save(p,"owner-reflected","owner demo","#booking-section")
+                              nav(p,"staff")
+                              p.locator("#staffSelect").select_option(label="スタッフA")
+                              expect(p.locator("#staffRows")).to_contain_text("架空撮影QA予約")
+                              save(p,"staff-reflected","staff view within independent demo")
+                              close_dialog(p)
+                              row.get_by_role("button",name="文面作成",exact=True).click()
+                              expect(p.locator("#copy-output")).to_have_value(__import__("re").compile("架空撮影QA予約"))
+                              save(p,"line-draft","owner demo; message draft only","#line-section")
+                              p.once("dialog",lambda d:d.accept())
+                              row.get_by_role("button",name="削除",exact=True).click()
+                              expect(row).to_have_count(0)
+                              save(p,"owner-cancelled","owner demo","#booking-section")
+                              p.reload()
+                              p.locator("#admin-code").fill("1234")
+                              p.get_by_role("button",name="開く",exact=True).click()
+                              expect(p.locator("#app-view")).to_be_visible()
+                              expect(p.locator("#today-count")).to_have_text("3")
+                          check("local-booking-reflection-cancel-reload",booking_cycle)
+                      context.close()
+                  b.close()
+          finally:
+              server.shutdown()
+              (OUT/"screen-manifest.json").write_text(json.dumps(screens,ensure_ascii=False,indent=2))
+              (OUT/"network-audit.json").write_text(json.dumps({"requests":requests,"blocked":blocked,"page_errors":errors},ensure_ascii=False,indent=2))
+              (OUT/"qa.json").write_text(json.dumps({"source_sha":SHA,"tests":tests,"screens":len(screens),"blocked":len(blocked),"page_errors":errors,"limitations":["DEMO internal simulations only","No separate live LINE, staff or production API authentication","No direct reservation change test; cancellation and new booking are separate"]},ensure_ascii=False,indent=2))
+          if blocked or errors or any(t["result"]!="PASS" for t in tests) or len(tests)!=31 or len(screens)!=35:
+              raise SystemExit("Capture incomplete or safety audit failed; review evidence.")
+          PY_CAPTURE
+          python -m py_compile "$RUNNER_TEMP/central-salon-capture.py"
+      - name: Capture in network namespace, fail closed
+        shell: bash
+        run: |
+          set -euo pipefail
+          PYTHON="$(command -v python)"
+          CAPTURE_SOURCE="$GITHUB_WORKSPACE/source"
+          CAPTURE_OUT="$RUNNER_TEMP/central-salon-evidence"
+          # Only loopback exists in this namespace. No routes to production.
+          sudo unshare --net -- bash -c '
+            set -euo pipefail
+            ip link set lo up
+            test "$(ip -o link show | wc -l)" -eq 1
+            test -z "$(ip route show default)"
+            exec runuser -u "$1" -- env CAPTURE_SOURCE="$2" CAPTURE_OUT="$3" "$4" "$5"
+          ' isolated "$USER" "$CAPTURE_SOURCE" "$CAPTURE_OUT" "$PYTHON" "$RUNNER_TEMP/central-salon-capture.py"
+      - name: Upload evidence only
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: CENTRAL-SALON-ISOLATED-CAPTURE
+          path: ${{ runner.temp }}/central-salon-evidence/
+          if-no-files-found: error
+          retention-days: 7
