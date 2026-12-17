@@ -184,7 +184,7 @@ jobs:
                   product(p,'pet-record.html?pet_id=fixture-pet&reservation_id=fixture-res&record_id=fixture-record&record_date='+day());expect(p.locator('#petName')).to_contain_text('モカ');expect(p.locator('#recordId')).to_have_value('fixture-record');save(p,'product-chart','staff',PRODUCT_SHA,MOCK)
                   for tab,selector,txt in [('photos','#photoGallery','架空の画像添付検証'),('vaccines','#vaccineList','狂犬病'),('history','#historyList','シャンプー')]:
                       p.locator('[data-tab="'+tab+'"]').click();expect(p.locator(selector)).to_contain_text(txt);save(p,'product-chart-'+tab,'staff',PRODUCT_SHA,MOCK,selector)
-                  p.locator('[data-pet-support-open]').click();expect(p.locator('dialog[aria-label="操作サポート"]')).to_be_visible();expect(p.locator('[data-support]')).to_have_count(3);save(p,'product-support-cards','staff',PRODUCT_SHA,MOCK)
+                  p.locator('[data-pet-support-open]').click();dialog=p.locator('dialog[aria-label="操作サポート"]');expect(dialog).to_have_count(1);expect(dialog).to_be_visible();expect(dialog.locator('[data-support]')).to_have_count(3);save(p,'product-support-cards','staff',PRODUCT_SHA,MOCK)
               finally:c.close()
           def reception(b):
               c,p=context(b,1024,900,True)
@@ -217,7 +217,10 @@ jobs:
                   product(p,'petsalon-support-tutorial.html');expect(p.locator('#nextWorkflowCard')).to_be_visible();save(p,'product-tutorial-four-stage','owner',PRODUCT_SHA,'fixed source isolated read-only tutorial','#nextWorkflowCard')
                   for tab,anchor in [('manual','#tab-manual h2:text-is("電話受付・店頭予約登録")'),('customerSearch','#tab-customerSearch h2:text-is("顧客検索・ペット検索")'),('hotel','#tab-hotel h2:text-is("ペットホテル申込")'),('followups','#tab-followups h2:text-is("LINE案内一覧")'),('settings','#settings-panel-basic h2:text-is("基本設定")')]:
                       p.locator('.tab[data-tab="'+tab+'"]').click();expect(p.locator(anchor)).to_have_count(1);expect(p.locator(anchor)).to_be_visible();save(p,'product-tutorial-'+tab,'owner',PRODUCT_SHA,'fixed source isolated read-only tutorial',anchor)
-                  p.locator('[data-pet-support-open]').click();expect(p.locator('[data-support="tutorial"]')).to_be_visible();p.locator('[data-support="tutorial"]').click();expect(p.locator('#pet-tour-card')).to_be_visible();save(p,'product-tutorial-start','owner',PRODUCT_SHA,'fixed source isolated read-only tutorial')
+                  p.locator('[data-pet-support-open]').click();dialog=p.locator('dialog[aria-label="操作サポート"]');expect(dialog).to_have_count(1);expect(dialog).to_be_visible();expect(dialog.locator('[data-support]')).to_have_count(3)
+                  for key in ('guide','tutorial','print'):
+                      expect(dialog.locator('[data-support="'+key+'"]')).to_have_count(1);expect(dialog.locator('[data-support="'+key+'"]')).to_be_visible()
+                  save(p,'product-tutorial-support-dialog','owner',PRODUCT_SHA,'fixed source isolated read-only tutorial');tutorial_link=dialog.locator('[data-support="tutorial"]');tutorial_link.click();expect(dialog).to_be_hidden();expect(p.locator('#pet-tour-card')).to_be_visible();save(p,'product-tutorial-start','owner',PRODUCT_SHA,'fixed source isolated read-only tutorial')
               finally:c.close()
           
           try:
