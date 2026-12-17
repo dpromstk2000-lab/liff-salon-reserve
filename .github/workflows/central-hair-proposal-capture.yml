@@ -1,0 +1,238 @@
+name: CENTRAL HAIR isolated proposal capture
+on:
+  push:
+    branches:
+      - central-capture-salon-20261217
+    paths:
+      - .github/workflows/central-hair-proposal-capture.yml
+permissions:
+  contents: read
+concurrency:
+  group: central-hair-capture
+  cancel-in-progress: false
+jobs:
+  capture:
+    if: github.repository == 'dpromstk2000-lab/liff-salon-reserve' && github.ref == 'refs/heads/central-capture-salon-20261217'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Checkout fixed source only
+        uses: actions/checkout@v4
+        with:
+          repository: dpromstk2000-lab/dpro-hair-salon-line
+          ref: d6541793c14676a94ac573ba4553c92ff9133d89
+          path: source
+          persist-credentials: false
+      - name: Verify fixed SHA and prepare dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git -C source rev-parse HEAD)" = "d6541793c14676a94ac573ba4553c92ff9133d89"
+          test -f source/public-demo/owner.html
+          python -m pip install playwright==1.55.0
+          python -m playwright install --with-deps chromium
+          sudo apt-get update -qq
+          sudo apt-get install -y fonts-noto-cjk iproute2 util-linux
+      - name: Stage isolated capture script
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/central-hair-evidence"
+          cat > "$RUNNER_TEMP/central-hair-capture.py" <<'PY_CAPTURE'
+          import os, pathlib, json, datetime, hashlib, struct, functools, http.server, threading, traceback
+          from urllib.parse import urlsplit
+          from playwright.sync_api import sync_playwright, expect
+          ROOT=pathlib.Path(os.environ['CAPTURE_SOURCE']).resolve()
+          OUT=pathlib.Path(os.environ['CAPTURE_OUT']).resolve(); OUT.mkdir(parents=True,exist_ok=True)
+          BASE="d6541793c14676a94ac573ba4553c92ff9133d89"
+          HOST='dpro-hair-salon-line-api.dpromstk2000.workers.dev'
+          manifest={'CONTENT_PACKAGE.json': '7b931958aac74ab7406ee2efeb54e462243f4f32574462ab2da25f5bfa94f143', 'R1_FIRST10_CONTRACT.json': '72aa86b951c9454f8f84e6827bc32768001688573efa606a423be6ec4d7704af', 'config.js': '2380285af0c1a856c56a0da05d9e56cef2bef2ffabf7dda9ec4d7cc1677af6cd', 'demo-guide.html': '04c1abda16ccdbb1fec8a26aad114eeeda4b1cd63f6d54522faad713b91b9506', 'guide-center.css': '0f9652146ffef5a002fd4d397aacd9a8543a9c857d05622dba6dc5262412b03e', 'guide-center.html': 'bf80f60a51d0cf52e29df3692e000795c45807551f784cf1c69e12c731154c89', 'guide-center.js': 'c56e09a989f4392e82d4f8ffb93f1d9e27c6d6d112e6b1abc56255f3a62060bb', 'guide-targets.js': 'afeb029b6f297140c0c22d896ebd48240aac8c694bdf7723ad4cef57ba66cdd4', 'hair-calendar.css': '64bd0e602ab1b696f47714a37d3e1b5bc06f0eca7ebc620342fa00b171dbfaad', 'hair-calendar.js': 'ef0c9e4248b1e70db35a0d16848ea209112b3795c8cf795ea0b6b179a569ad60', 'hair-operation-guide-r11.html': '91a894d1a3c30cabdc16d54cd6801c66bb87fec4f9fde7ad1fbc21061a6df2ae', 'hair-support-data.js': '6f5efc6c8d92eed0ea55d08fd3c58b12bed18344b37b01d11e3955dda5c52cc5', 'hair-support-entry.js': '67b7f02095d98b446669a39efa046434a8114df0fa5f1c80ec60982a93991d36', 'hair-support-print.html': '7f3b545a193571f01de2700b2122a426d66c45ea711bc654df680548a02e83ab', 'hair-support-ui.js': 'd02d7611b55268573d04ae146267951a742591dda10e05d1699972a85690608e', 'hair-support.css': '5f211a7a10ca1293bc61856e27309db96f107cb552a6f326a5d292c4f9a47176', 'index.html': '4d97af04116e005a7acf7af0582f34bfa6dffe97e93034d3d5896502ce885d8c', 'member.html': '3969f8ab3e7db400a981c0f4997f6c2bfa7aa9ab24c133cc992ba55e95d8d6d9', 'owner-ipad.html': '5cb6a0378f034fcaf2dfc8f987da693ea18d558529b900d5534a989fe204ffe7', 'owner.html': '60f1c95174ee6e4798dd72670396567f35da3f84c86a6f888e951d7dab23acc5', 'public-demo/CONTENT_PACKAGE.json': '7b931958aac74ab7406ee2efeb54e462243f4f32574462ab2da25f5bfa94f143', 'public-demo/R1_FIRST10_CONTRACT.json': 'c259daba25bec2ad596801eede4c5566f6ce515482222114598c6c50ef01f564', 'public-demo/config.js': '0ec84ba84aa4186aa103e9806acda1895837eae725ccb96fe9833c8b62d4b706', 'public-demo/demo-guide.html': 'dcb8de9e6141fa9217fd2a37ee9a06c4fcfad668067092234bde8dbf44c544c1', 'public-demo/guide-center.css': '0f9652146ffef5a002fd4d397aacd9a8543a9c857d05622dba6dc5262412b03e', 'public-demo/guide-center.html': 'c2517d7471056f60e4104916c812ed14b40e4f1a20408c6f5e87bcf71db912ef', 'public-demo/guide-center.js': '99ea3fcb9946c6909e4f1aa8e4e3a37014caf2f98841de2579333a3b27d185cd', 'public-demo/guide-targets.js': 'afeb029b6f297140c0c22d896ebd48240aac8c694bdf7723ad4cef57ba66cdd4', 'public-demo/hair-calendar.css': '64bd0e602ab1b696f47714a37d3e1b5bc06f0eca7ebc620342fa00b171dbfaad', 'public-demo/hair-calendar.js': 'ef0c9e4248b1e70db35a0d16848ea209112b3795c8cf795ea0b6b179a569ad60', 'public-demo/index.html': '6bc63a93a78efa87c767e4c747c07c9e274d9e221351162f85569efb0df84938', 'public-demo/member.html': '90af7d4e00235eac8fc8c82a2564b5f08cce8b66b4bc7bc35e898baa6a3b7c19', 'public-demo/owner-ipad.html': '39a2d99aedc4af2490689d19cc4283a34a1300fec39189aa8b2e34978b04f610', 'public-demo/owner.html': 'e6191355014a38060bdf5d171caa738db6a6875c96855d0b4686ef395e529598', 'public-demo/r4-guide-bridge.js': '5784666a1d3909c968230f623a0bbf31beee1c9fb708bc2a35ebfcf54b4af0d7', 'public-demo/staff.html': '78505c12879189001c6a575e82a144f2793a98428b09354ae14d6bc5a80fe9fa', 'public-demo/system-check.html': 'cf8abab0bc5d31b26d4909caea4cc6cf98a10ea58535bbdfaa8b3e9309d5cbde', 'public-demo/tutorial-first10.css': 'f1275344e11d3918870e5ddb4dd2d6d173c1df72e5ce4e7ba3e1740f9a4e691e', 'public-demo/tutorial-first10.js': '0c6bea5d04e998ad074202f3b68f19b080d44cc8d148d46a23f2fba6e5a4f82c', 'r4-guide-bridge.js': '5784666a1d3909c968230f623a0bbf31beee1c9fb708bc2a35ebfcf54b4af0d7', 'staff.html': '5500cf773fadf1dda8f8df87aa70eccc374f6329ef899603576f7a94d58bca91', 'system-check.html': '8a3a2602cd96ed5d38141ea598dfb6198cf4340f07ac360b09b4c3552fb6efdb', 'tutorial-first10.css': '87f4ada25974ed932fed4872a8eec97761713f3a4eb3eac25833b0d1460f4a9d', 'tutorial-first10.js': 'b0202c2916b9879af953900f799b8a692c05f8178d87ef612ffab8eadcb2f0b5'}
+          for name,digest in manifest.items():
+              assert hashlib.sha256((ROOT/name).read_bytes()).hexdigest()==digest,name
+          report={'source_sha':BASE,'runner_commit':os.environ.get('CAPTURE_COMMIT'),'mode':'fixed public-demo source; synthetic API; read-only UI','tests':[],'screens':[],'communication':[],'page_errors':[],'source_manifest_verified':len(manifest)}
+          class Quiet(http.server.SimpleHTTPRequestHandler):
+              def log_message(self,*args): pass
+              def do_POST(self): self.send_error(405)
+          server=http.server.ThreadingHTTPServer(('127.0.0.1',0),functools.partial(Quiet,directory=str(ROOT)))
+          threading.Thread(target=server.serve_forever,daemon=True).start(); origin=f'http://127.0.0.1:{server.server_port}'
+          today=datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=9))).date().isoformat()
+          customer={'id':'qa-customer-01','full_name':'架空サンプル 花子','customer_no':'QA-HAIR-001','phone':'','visit_count':4,'last_visit_date':today,'consent_photo':False}
+          shop={'shop_code':'dpro_hair_demo','shop_name':'撮影用架空美容室','timezone':'Asia/Tokyo'}
+          staff={'id':'qa-staff-01','display_name':'架空スタッフA','role':'stylist','is_active':True,'can_take_booking':True,'can_be_requested':True}
+          menu={'id':'qa-menu-01','menu_name':'カット＋カラー（架空）','menu_code':'QA-MENU','price_yen':8800,'duration_minutes':90,'is_active':True,'is_public':True,'request_enabled':True}
+          reservation={'id':'qa-reservation-01','reservation_no':'QA-R-001','customer_id':customer['id'],'customer':customer,'staff_id':staff['id'],'assigned_staff_id':staff['id'],'staff':staff,'assigned_staff':staff,'menu':menu,'menu_id':menu['id'],'status':'confirmed','reservation_date':today,'start_at':today+'T10:00:00+09:00','end_at':today+'T11:30:00+09:00','customer_request':'架空の施術相談'}
+          record={'id':'qa-record-01','service_date':today,'staff_id':staff['id'],'hair_quality':'普通','hair_amount':'多め','hair_thickness':'普通','damage_level':'毛先を確認','scalp_condition':'要確認なし','service_type':'color','service_summary':'架空の施術履歴','service_types':['color'],'next_attention':'架空の次回引継ぎ','next_visit_date':today}
+          formula={'id':'qa-formula-01','service_date':today,'staff_id':staff['id'],'tone':'架空の色味','root_formula':'撮影用の配合記録（実薬剤なし）','result_note':'架空の仕上がりメモ'}
+          proposal={'id':'qa-proposal-01','customer':customer,'customer_id':customer['id'],'status':'proposed','recommended_from':today,'recommended_to':today,'customer_visible_summary':'架空の次回提案'}
+          task={'id':'qa-follow-01','customer':customer,'customer_id':customer['id'],'assigned_staff':staff,'status':'pending','task_type':'aftercare','title':'架空の施術後フォロー','due_date':today}
+          detail={'customer':customer,'reservations':[reservation],'hair_records':[record],'color_records':[formula],'perm_records':[],'straightening_records':[],'notes':[],'photos':[],'next_visit_proposals':[proposal],'follow_tasks':[task]}
+          dashboard={'shop':shop,'counts':{'total':1,'confirmed':1,'follow_due':1},'reservations':[reservation],'follow_tasks':[task],'next_proposals':[proposal],'attention_customers':[]}
+          fixtures={'/api/admin/today':dashboard,'/api/admin/dashboard':dashboard,'/api/admin/day':dashboard,'/api/admin/search':{'customers':[customer]},'/api/admin/customer-detail':detail,'/api/admin/staff':{'staff':[staff]},'/api/admin/menus':{'menus':[menu],'menu_sets':[],'categories':[]},'/api/admin/follow-tasks':{'tasks':[task]},'/api/admin/next-proposals':{'proposals':[proposal]},'/api/admin/follow-action-logs':{'logs':[]},'/api/admin/settings':{'shop':shop,'settings':{'booking_open_days':60,'daily_reservation_limit':12,'simultaneous_reservation_limit':2},'business_hours':[{'weekday':i,'is_closed':i==1,'open_time':'10:00','close_time':'19:00','last_booking_time':'18:00'} for i in range(7)],'special_days':[]}}
+
+          # All data is fictional; no actual credential or contact information is used.
+          access={'scope':'own_assigned_operate','role':'stylist','permissions':['carte','formula','photo','next_proposal','message_copy']}
+          fixtures['/api/admin/staff']['access']=access
+          fixtures['/api/admin/day']['access']=access
+          fixtures['/api/admin/reservation-detail']={'reservation':reservation}
+          fixtures['/api/admin/menu-sets']={'menu_sets':[]}
+          fixtures['/api/admin/calendar']={'reservations':[reservation],'staff':[staff],'shop':shop}
+          fixtures['/api/admin/message-templates']={'templates':[]}
+          fixtures['/api/public/config']={'shop':shop,'settings':{'booking_open_days':60},'menus':[menu],'menu_sets':[],'staff':[staff]}
+          fixtures['/api/public/catalog']={'shop':shop,'menus':[menu],'menu_sets':[],'categories':[]}
+          fixtures['/api/public/reservation-options']={'menus':[menu],'menu_sets':[],'staff':[staff]}
+          fixtures['/api/member/profile']={'shop':shop,'member':{**customer,'consent_photo':True},'reservations':[reservation],'upcoming_reservations':[reservation],'album_history':[],'photo_album_locked':True}
+          fixtures['/api/health']={'version':'synthetic-capture-only','shop':shop}
+
+          def check(name,fn):
+              try:
+                  fn(); report['tests'].append({'name':name,'result':'PASS'}); print('PASS',name,flush=True); return True
+              except Exception as e:
+                  report['tests'].append({'name':name,'result':'FAIL','error':str(e),'traceback':traceback.format_exc()}); print('FAIL',name,str(e),flush=True); return False
+
+          def gate(route):
+              req=route.request; u=urlsplit(req.url); method=req.method
+              item={'method':method,'host':u.hostname,'path':u.path}
+              if req.url.startswith(origin+'/') and method in ('GET','HEAD'):
+                  item['disposition']='local_read'; report['communication'].append(item); route.continue_(); return
+              response=None
+              if u.scheme=='https' and u.hostname==HOST:
+                  if method=='GET': response=fixtures.get(u.path)
+                  elif method=='POST' and u.path=='/api/auth/staff-session' and req.headers.get('x-staff-code')=='1234':
+                      response={'session':{'token':'synthetic-local-only','expires_at':'2099-01-01T00:00:00Z','staff':staff,'role':'stylist','scope':'own_assigned_operate'}}
+              item['disposition']='mock_fulfill_no_network' if response is not None else 'blocked_no_network'; report['communication'].append(item)
+              if response is not None:
+                  route.fulfill(status=200,json={'ok':True,**response},headers={'access-control-allow-origin':'*','content-type':'application/json'})
+              else: route.abort()
+
+          def capture(page,name,role,selector,expected=None):
+              loc=page.locator(selector).first; expect(loc).to_be_visible(timeout=10000)
+              if expected: expect(loc).to_contain_text(expected,timeout=10000)
+              loc.scroll_into_view_if_needed(); page.evaluate('() => document.fonts.ready.then(()=>true)')
+              path=OUT/(name+'.png'); page.screenshot(path=str(path),animations='disabled',full_page=True)
+              with path.open('rb') as f: f.read(16); w,h=struct.unpack('>II',f.read(8))
+              report['screens'].append({'file':path.name,'sha256':hashlib.sha256(path.read_bytes()).hexdigest(),'source_sha':BASE,'role':role,'route':page.url,'viewport':page.viewport_size,'dimensions':{'width':w,'height':h},'utc':datetime.datetime.now(datetime.timezone.utc).isoformat(),'mode':'actual UI, synthetic API, no real authentication or save','selector':selector,'asserted_text':expected})
+
+          def new_page(browser,w,h):
+              c=browser.new_context(viewport={'width':w,'height':h},device_scale_factor=1,locale='ja-JP',timezone_id='Asia/Tokyo',service_workers='block',accept_downloads=False)
+              c.route('**/*',gate)
+              def block_ws(ws):
+                  report['communication'].append({'method':'WEBSOCKET','host':urlsplit(ws.url).hostname,'path':urlsplit(ws.url).path,'disposition':'blocked_no_network'}); ws.close()
+              c.route_web_socket('**/*',block_ws)
+              def watch(page): page.on('pageerror',lambda e:report['page_errors'].append(str(e)))
+              c.on('page',watch); page=c.new_page(); page.set_default_timeout(9000); return c,page
+
+          def owner(browser):
+              c,page=new_page(browser,1440,1000)
+              try:
+                  def login():
+                      page.goto(origin+'/public-demo/owner.html?demo=1',wait_until='domcontentloaded')
+                      page.locator('#topAdminCodeInput').fill('1234'); page.locator('#topAdminCodeSave').click()
+                      capture(page,'p03-owner-today','owner','#todayReservationTable','架空サンプル 花子')
+                  if not check('owner mock connection and today',login): return
+                  def view(v):
+                      page.locator(f'#sidebar [data-view="{v}"]').click(); expect(page.locator(f'[data-view-panel="{v}"]')).to_be_visible()
+                  def reservations():
+                      view('reservations'); capture(page,'p03-reservations','owner','#reservationPageList','架空サンプル 花子')
+                  check('owner reservation list',reservations)
+                  def customer_view():
+                      view('customers'); page.locator('#customerList [data-customer-id="qa-customer-01"]').click(); capture(page,'p04-customer','owner','#customerDetailCard','架空サンプル 花子')
+                  selected=check('customer selection',customer_view)
+                  if selected:
+                      def carte():
+                          view('carte'); capture(page,'p05-carte','owner','#carteContent','架空サンプル 花子様の360°カルテ'); expect(page.locator('#carteContent')).to_contain_text('架空の次回引継ぎ')
+                      check('360-degree carte and next handoff',carte)
+                      def tab(k,n,expected):
+                          page.locator(f'[data-carte-tab="{k}"]').click(); capture(page,n,'owner',f'[data-carte-panel="{k}"]',expected)
+                      check('formula history',lambda:tab('formula','p06-formula-history','撮影用の配合記録'))
+                      check('photo empty-state (upload not tested)',lambda:tab('photos','p07-photo-empty-state','写真はありません'))
+                      check('next visit proposal',lambda:tab('next','p09-next-proposal','次回来店提案'))
+                  def follow():
+                      view('follow'); capture(page,'p09-follow','owner','#followTaskList','架空の施術後フォロー')
+                  check('follow list',follow)
+                  def menus():
+                      view('menus'); capture(page,'p10-menus','owner','#menuGrid','カット＋カラー（架空）')
+                  check('menu list',menus)
+                  def settings():
+                      view('settings'); page.locator('[data-settings-pane="shop"]').click(); expect(page.locator('#settingShopName')).to_have_value('撮影用架空美容室',timeout=10000); capture(page,'p11-shop','owner','[data-settings-pane-panel="shop"]')
+                      page.locator('[data-settings-pane="hours"]').click(); expect(page.locator('#businessHoursEditor [data-hour-row]')).to_have_count(7); capture(page,'p11-hours','owner','#businessHoursEditor','月曜日')
+                  check('shop and business hours',settings)
+                  def readonly():
+                      result=page.evaluate("""async()=>{try{await DPRO_HAIR.api.adminPost('/api/admin/settings/save',{});return 'unexpected-success'}catch(e){return e.code}}""")
+                      assert result=='DEMO_READ_ONLY',result
+                  check('public demo refuses mutation before network',readonly)
+              finally: c.close()
+
+          def ipad(browser):
+              c,page=new_page(browser,1024,768)
+              try:
+                  page.goto(origin+'/public-demo/owner-ipad.html?demo=1',wait_until='domcontentloaded'); page.locator('#adminCode').fill('1234');page.locator('#adminConnect').click()
+                  capture(page,'p08-reception-ipad','reception','body','架空サンプル 花子')
+              finally:c.close()
+
+          def staff_role(browser,width,height):
+              c,page=new_page(browser,width,height)
+              try:
+                  page.goto(origin+'/public-demo/staff.html?demo=1',wait_until='domcontentloaded');page.locator('#adminCode').fill('1234');page.locator('#adminConnect').click()
+                  page.locator('#reservationList').get_by_text('架空サンプル 花子',exact=False).first.click(timeout=10000)
+                  expect(page.locator('#customerName')).to_have_text('架空サンプル 花子',timeout=10000)
+                  capture(page,f'p08-staff-{width}','staff','#workView','架空サンプル 花子')
+                  for k,sel,expected in [('carte','#panel-carte','施術'),('formula','#panel-formula','配合'),('photos','#panel-photos','写真'),('next','#panel-next','次回')]:
+                      def tab(k=k,sel=sel,expected=expected):
+                          page.locator(f'[data-tab="{k}"]').click();capture(page,f'staff-{k}-{width}','staff',sel,expected)
+                      check(f'staff {k} {width}',tab)
+              finally:c.close()
+
+          def member(browser,width,height):
+              c,page=new_page(browser,width,height)
+              try:
+                  page.goto(origin+'/public-demo/member.html?demo=1',wait_until='domcontentloaded'); page.locator('#lookupPhone').fill('09000000000'); page.locator('#lookupButton').click(); expect(page.locator('#memberName')).to_have_text('架空サンプル 花子',timeout=10000)
+                  capture(page,f'member-{width}','member','#memberArea','架空サンプル 花子')
+                  expect(page.locator('#albumGrid')).to_contain_text('本人確認済み')
+                  capture(page,f'member-album-locked-{width}','member','#albumGrid','本人確認済み')
+              finally:c.close()
+
+          try:
+              with sync_playwright() as p:
+                  browser=p.chromium.launch(headless=True,args=['--disable-background-networking','--disable-sync'])
+                  check('owner role',lambda:owner(browser))
+                  check('reception ipad role',lambda:ipad(browser))
+                  for width,height in [(390,844),(320,740)]:
+                      check(f'staff role {width}',lambda w=width,h=height:staff_role(browser,w,h))
+                      check(f'member role {width}',lambda w=width,h=height:member(browser,w,h))
+                  browser.close()
+          finally:
+              server.shutdown()
+              blocked=[x for x in report['communication'] if x['disposition']=='blocked_no_network']
+              report['unexpected_write_attempts']=[x for x in report['communication'] if x['method'] not in ('GET','HEAD','OPTIONS') and x['disposition']!='mock_fulfill_no_network']
+              report['limitations']=['read-only public DEMO guard maintained; no business save/change/cancel/reload persistence or live role sync','photo empty state and member lock; no upload or actual identity verification','proposal HTML/PDF print QA after integrating images; external links not opened in isolated runner','synthetic role permissions and data; not live auth/API QA']
+              report['passed_screens']=len(report['screens']); report['failures']=[t for t in report['tests'] if t['result']=='FAIL']
+              (OUT/'screen-manifest.json').write_text(json.dumps(report['screens'],ensure_ascii=False,indent=2),encoding='utf-8')
+              (OUT/'network-audit.json').write_text(json.dumps({'requests':report['communication'],'blocked':blocked,'page_errors':report['page_errors'],'unexpected_write_attempts':report['unexpected_write_attempts'],'network_namespace':'loopback only; no IPv4 or IPv6 default route'},ensure_ascii=False,indent=2),encoding='utf-8')
+              (OUT/'qa.json').write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding='utf-8')
+              print(json.dumps({'screens':len(report['screens']),'failed':len(report['failures']),'blocked':len(blocked),'page_errors':len(report['page_errors'])}),flush=True)
+          if report['failures'] or blocked or report['page_errors'] or report['unexpected_write_attempts'] or len(report['screens'])<20:
+              raise SystemExit('Incomplete QA; inspect artifact; do not mark final pass')
+          PY_CAPTURE
+          python -m py_compile "$RUNNER_TEMP/central-hair-capture.py"
+      - name: Capture in isolated network namespace (fail closed)
+        shell: bash
+        run: |
+          set -euo pipefail
+          PYTHON="$(command -v python)"
+          sudo unshare --net -- bash -c '
+            set -euo pipefail
+            ip link set lo up
+            test "$(ip -o link show | wc -l)" -eq 1
+            test -z "$(ip -4 route show default)"
+            test -z "$(ip -6 route show default)"
+            printf "loopback-only; no IPv4/IPv6 default route\n" > "$4/namespace-check.txt"
+            exec runuser -u "$1" -- env -i HOME="$2" PATH="/usr/local/bin:/usr/bin:/bin" LANG=C.UTF-8 CAPTURE_SOURCE="$3" CAPTURE_OUT="$4" CAPTURE_COMMIT="$5" "$6" "$7"
+          ' isolated "$USER" "$HOME" "$GITHUB_WORKSPACE/source" "$RUNNER_TEMP/central-hair-evidence" "$GITHUB_SHA" "$PYTHON" "$RUNNER_TEMP/central-hair-capture.py"
+      - name: Upload HAIR evidence only
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: CENTRAL-HAIR-ISOLATED-CAPTURE
+          path: ${{ runner.temp }}/central-hair-evidence/
+          if-no-files-found: error
+          retention-days: 7
