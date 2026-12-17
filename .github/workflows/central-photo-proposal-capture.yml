@@ -1,0 +1,303 @@
+name: CENTRAL PHOTO isolated proposal capture
+on:
+  push:
+    branches:
+      - central-capture-salon-20261217
+    paths:
+      - .github/workflows/central-photo-proposal-capture.yml
+permissions:
+  contents: read
+concurrency:
+  group: central-photo-capture
+  cancel-in-progress: false
+jobs:
+  capture:
+    if: github.repository == 'dpromstk2000-lab/liff-salon-reserve' && github.ref == 'refs/heads/central-capture-salon-20261217'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - name: Checkout PHOTO fixed source only
+        uses: actions/checkout@v4
+        with:
+          repository: dpromstk2000-lab/dpro-photo-studio-line
+          ref: 8884895a1fbcbd6b4e70bdb93e5f94a2baa807a4
+          path: source
+          persist-credentials: false
+          fetch-depth: 1
+      - name: Verify SHA and prepare browser dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git -C source rev-parse HEAD)" = "8884895a1fbcbd6b4e70bdb93e5f94a2baa807a4"
+          test -f source/owner-demo.html
+          test -f source/owner-demo-lite.html
+          python -m pip install playwright==1.55.0
+          python -m playwright install --with-deps chromium
+          sudo apt-get update -qq
+          sudo apt-get install -y fonts-noto-cjk iproute2 util-linux
+      - name: Stage isolated capture script
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/central-photo-evidence"
+          cat > "$RUNNER_TEMP/central-photo-capture.py" <<'PY_CAPTURE'
+          import datetime as dt
+          import functools, hashlib, http.server, json, os, pathlib, re, threading, traceback
+          from playwright.sync_api import sync_playwright, expect
+
+          SOURCE=pathlib.Path(os.environ['CAPTURE_SOURCE']).resolve()
+          OUT=pathlib.Path(os.environ['CAPTURE_OUT']).resolve()
+          OUT.mkdir(parents=True,exist_ok=True)
+          SHA='8884895a1fbcbd6b4e70bdb93e5f94a2baa807a4'
+          server=http.server.ThreadingHTTPServer(('127.0.0.1',0),functools.partial(http.server.SimpleHTTPRequestHandler,directory=str(SOURCE)))
+          threading.Thread(target=server.serve_forever,daemon=True).start()
+          BASE=f'http://127.0.0.1:{server.server_port}/'
+          screens=[]; requests=[]; blocked=[]; errors=[]; tests=[]; layout=[]
+
+          def audit(route):
+              r=route.request
+              item={'method':r.method,'url':r.url}
+              requests.append(item)
+              if r.method in ('GET','HEAD') and r.url.startswith(BASE):
+                  route.continue_()
+              else:
+                  blocked.append(item); route.abort()
+
+          def ws_audit(ws):
+              blocked.append({'method':'WEBSOCKET','url':ws.url}); ws.close()
+
+          def save(p,name,role,scope,anchor=None):
+              if anchor:
+                  loc=scope.locator(anchor).first
+                  expect(loc).to_be_visible(); loc.scroll_into_view_if_needed()
+              p.evaluate('() => document.fonts.ready.then(()=>true)')
+              p.wait_for_timeout(200)
+              f=OUT/(name+'.png')
+              p.screenshot(path=str(f),animations='disabled')
+              screens.append({'file':f.name,'sha256':hashlib.sha256(f.read_bytes()).hexdigest(), 'source_sha':SHA,
+                 'role':role,'route':p.url,'viewport':p.viewport_size,'utc':dt.datetime.now(dt.timezone.utc).isoformat(),
+                 'mode':'fixed source; independent fictional DEMO; loopback network namespace; no external API', 'anchor':anchor})
+
+          def check(name,fn):
+              try:
+                  fn(); tests.append({'name':name,'result':'PASS'})
+              except Exception as e:
+                  tests.append({'name':name,'result':'FAIL','error':str(e)[:1600]}); traceback.print_exc()
+
+          def visible(scope,sel):
+              expect(scope.locator(sel).first).to_be_visible()
+
+          def text(scope,sel,word):
+              expect(scope.locator(sel).first).to_contain_text(word)
+
+          def full_login(p,v):
+              p.goto(BASE+'owner-demo.html?view='+v,wait_until='domcontentloaded')
+              f=p.frame_locator('#fullOwner')
+              visible(f,'#adminCodeInput'); f.locator('#adminCodeInput').fill('1234')
+              f.locator('#adminVerifyBtn').click(); visible(f,'#ownerApp')
+              target={'home':'dashboard','booking':'calendar','record':'reservations','plans':'settings','integrations':'settings'}.get(v,v)
+              visible(f,'#view-'+target+'.active')
+              expect(f.locator('#dashboardStats')).not_to_be_empty()
+              return f
+
+          def lite_login(p,v):
+              p.goto(BASE+'owner-demo.html?view='+v,wait_until='domcontentloaded')
+              p.wait_for_url('**/owner-demo-lite.html?view='+v)
+              if v in ('customer','member'):
+                  # Source auto-enters public roles on query parameter.
+                  if not p.locator('#app').is_visible():
+                      p.locator('[data-role='+v+']').click()
+              else:
+                  p.locator('#code').fill('1234'); p.locator('#login button[type=submit]').click()
+              visible(p,'#app'); expect(p.locator('#content')).not_to_be_empty()
+              return p
+
+          def lite_nav(p,v):
+              p.locator('#nav [data-view='+v+']').click()
+              expect(p.locator('#nav [data-view='+v+']')).to_have_attribute('aria-current','true')
+
+          def full_screen(p,v,tag):
+              f=full_login(p,v); role='管理PC / 独立模擬DEMO'
+              anchors={'home':'#dashboardStats','calendar':'#photoCommonCalendar','reservations':'#reservationTable',
+                  'booking':'#manualModal','today':'#todayList','customers':'#customerSearchInput',
+                  'record':'#detail-day.active','post':'#postBoard','tasks':'#allTasks','followup':'#followupSearchBtn',
+                  'plans':'#planCatalog','settings':'#view-settings.active','integrations':'#view-settings.active'}
+              if v=='customers':
+                  f.locator('#customerSearchInput').fill('PHOTO-DEMO-001'); f.locator('#customerSearchBtn').click()
+                  text(f,'#customerResults','サンプル家族 A')
+                  save(p,'customers-'+tag,role,f,'#customerResults')
+                  f.locator('#customerResults [data-open-customer]').first.click()
+                  text(f,'#customerModalBody','撮影対象者')
+                  save(p,'family-detail-'+tag,role,f,'#customerModalBody')
+              elif v=='followup':
+                  f.locator('[data-followup-preset="shichigosan"]').click()
+                  expect(f.locator('#followupAge3')).to_be_checked(); expect(f.locator('#followupAge5')).to_be_checked(); expect(f.locator('#followupAge7')).to_be_checked()
+                  text(f,'#followupResults','サンプル対象者')
+                  save(p,'followup-shichigosan-'+tag,role,f,'#followupSearchBtn')
+                  if tag=='1440':
+                      save(p,'followup-results-'+tag,role,f,'#followupResults .customer-row')
+                      f.locator('[data-followup-preset="birthday-next"]').click()
+                      month=str(dt.datetime.now(dt.timezone(dt.timedelta(hours=9))).month%12+1)
+                      expect(f.locator('#followupBirthdayMonth')).to_have_value(month)
+                      save(p,'followup-birthday-'+tag,role,f,'#followupSearchBtn')
+                      f.locator('[data-followup-preset="inactive-12"]').click()
+                      expect(f.locator('#followupInactiveMonths')).to_have_value('12')
+                      save(p,'followup-return-'+tag,role,f,'#followupSearchBtn')
+                      # CSV/LINE are explicitly unsupported or conditional in this DEMO. Do not execute.
+              elif v=='record':
+                  visible(f,'#detail-day.active'); text(f,'#detail-day.active','撮影カルテ')
+                  save(p,'shooting-record-'+tag,role,f,'#detail-day.active')
+                  for tab,title in [('selection','写真セレクトURL'),('delivery','納品予定日'),('message','文面をコピー'),('tasks','関連タスク')]:
+                      f.locator('[data-detail-tab='+tab+']').click(); visible(f,'#detail-'+tab+'.active')
+                      text(f,'#detail-'+tab+'.active',title); save(p,'record-'+tab+'-'+tag,role,f,'#detail-'+tab+'.active')
+              elif v in ('plans','integrations'):
+                  group='plans' if v=='plans' else 'automation'
+                  f.locator('[data-settings-group='+group+']').first.click()
+                  expect(f.locator('[data-settings-group='+group+']').first).to_have_class(re.compile('active'))
+                  if v=='plans':
+                      visible(f,'#planCatalog'); expect(f.locator('#planCatalog')).not_to_be_empty()
+                      save(p,'plans-'+tag,role,f,'#planCatalog')
+                  else:
+                      text(f,'#view-settings.active','Google')
+                      save(p,'integrations-'+tag,role,f,'[data-settings-group=automation]')
+                      if f.locator('#piCards').is_visible():
+                          text(f,'#piCards','Square'); save(p,'integration-cards-'+tag,role,f,'#piCards')
+                      else:
+                          tests.append({'name':'integration-cards-visible-'+tag,'result':'NOT_APPLICABLE','reason':'conditional UI not visible in current independent DEMO; no external connection'})
+              else:
+                  a=anchors[v]; visible(f,a)
+                  if v in ('home','calendar','reservations','today','post','tasks'):
+                      expect(f.locator(a)).not_to_be_empty()
+                  if v=='booking': text(f,a,'この内容で予約登録')
+                  save(p,v+'-'+tag,role,f,a)
+                  if v=='calendar' and tag=='1440':
+                      week=f.locator('#photoCommonCalendar [data-pc-mode=week]')
+                      if week.count():
+                          week.click(); visible(f,'#photoCommonCalendar [data-pc-date]'); save(p,'calendar-week-'+tag,role,f,'#photoCommonCalendar')
+                      else:
+                          tests.append({'name':'calendar-week-visible','result':'NOT_APPLICABLE','reason':'week selector not found; month evidence only'})
+                  if v=='home' and tag=='1440':
+                      f.locator('[data-photo-entry]:visible').first.click()
+                      visible(f,'#photoR13CDialog[open]')
+                      expect(f.locator('#photoR13CDialog [data-photo-support]')).to_have_count(3)
+                      save(p,'operation-support-'+tag,role,f,'#photoR13CDialog')
+                      f.locator('#photoR13CDialog .photo-close').click()
+                      expect(f.locator('#photoR13CDialog')).not_to_be_visible()
+                  if v=='settings' and tag=='1440':
+                      if f.locator('[data-settings-group=crm]').first.is_visible():
+                          f.locator('[data-settings-group=crm]').first.click()
+                          if f.locator('#csvFileInput').is_visible():
+                              save(p,'csv-settings-'+tag,role+' / CSV取込は未実行',f,'#csvFileInput')
+                          else: tests.append({'name':'csv-settings-visible','result':'NOT_APPLICABLE','reason':'conditional CSV control unavailable; no feature flag changed'})
+                      else: tests.append({'name':'csv-settings-visible','result':'NOT_APPLICABLE','reason':'CRM navigation hidden; no feature flag changed'})
+              # Record geometry, not a claim that every nested scroller fits.
+              layout.append({'view':v,'viewport':p.viewport_size,'outer':p.evaluate('({width:innerWidth,scroll:document.documentElement.scrollWidth})'),
+                             'inner':f.locator('html').evaluate('(el)=>({width:el.clientWidth,scroll:el.scrollWidth})')})
+
+          def lite_screen(p,v,tag):
+              lite_login(p,v)
+              headings={'customer':'お客様予約','member':'お客様マイページ','staff':'スタッフ・受付iPad','system':'SYSTEM CHECK'}
+              text(p,'#heading',headings[v])
+              target={'customer':'form[data-form=booking]','member':'#content .entry','staff':'#content .entry','system':'#content .panel'}[v]
+              visible(p,target)
+              save(p,v+'-'+tag,headings[v]+' / 独立簡易DEMO',p,target)
+              layout.append({'view':v,'viewport':p.viewport_size,'outer':p.evaluate('({width:innerWidth,scroll:document.documentElement.scrollWidth})')})
+
+          def booking_cycle(p):
+              lite_login(p,'system')
+              lite_nav(p,'booking')
+              form=p.locator('form[data-form=booking]')
+              # Use a future unoccupied date independent of runner time.
+              day=(dt.datetime.now(dt.timezone(dt.timedelta(hours=9))).date()+dt.timedelta(days=7)).isoformat()
+              form.locator('[name=date]').fill(day); form.locator('[name=time]').fill('15:00')
+              form.locator('[name=note]').fill('架空撮影QA・変更前'); form.locator('button[type=submit]').click()
+              text(p,'#status','模擬予約を保存しました'); lite_nav(p,'reservations')
+              row=p.locator('#content article.entry').filter(has_text='架空撮影QA・変更前')
+              expect(row).to_have_count(1); save(p,'lite-booking-created','管理者簡易DEMO',p,'#content article.entry:has-text("架空撮影QA・変更前")')
+              row.locator('[data-action=edit]').click(); form=p.locator('form[data-form=booking]')
+              form.locator('[name=time]').fill('15:30'); form.locator('[name=note]').fill('架空撮影QA・変更後'); form.locator('button[type=submit]').click()
+              text(p,'#status','模擬予約を保存しました'); lite_nav(p,'reservations')
+              row=p.locator('#content article.entry').filter(has_text='架空撮影QA・変更後')
+              expect(row).to_have_count(1); expect(row).to_contain_text('15:30')
+              save(p,'lite-booking-changed','管理者簡易DEMO',p,'#content article.entry:has-text("架空撮影QA・変更後")')
+              p.once('dialog',lambda d:d.accept()); row.locator('[data-action=cancel]').click()
+              text(p,'#status','取消を保存しました'); expect(row).to_contain_text('取消')
+              save(p,'lite-booking-cancelled','管理者簡易DEMO',p,'#content article.entry:has-text("架空撮影QA・変更後")')
+              p.reload(wait_until='domcontentloaded'); p.locator('#code').fill('1234'); p.locator('#login button[type=submit]').click(); lite_nav(p,'reservations')
+              expect(p.locator('#content')).not_to_contain_text('架空撮影QA・変更後')
+              save(p,'lite-reload-reset','管理者簡易DEMO / 再読み込み初期化',p,'#content')
+
+          def delivery_cycle(p):
+              lite_login(p,'system'); lite_nav(p,'post')
+              p.locator('[data-action=selection][data-id="3"]').click(); text(p,'#status','セレクト状況を保存しました')
+              p.locator('[data-action=delivery][data-id="3"]').click(); text(p,'#status','納品状況を保存しました')
+              p.locator('[data-action=delivery][data-id="3"]').click(); text(p,'#content','納品完了')
+              save(p,'lite-delivery-completed','管理者簡易DEMO',p,'#content .entry')
+              lite_nav(p,'member'); p.locator('[data-action=reorder][data-id="3"]').click(); text(p,'#status','再注文相談を登録しました')
+              lite_nav(p,'tasks'); text(p,'#content','追加プリント相談（模擬）')
+              save(p,'lite-reorder-reflected','管理者内の会員表示→タスク反映（同一簡易DEMO）',p,'#content .entry:has-text("追加プリント相談（模擬）")')
+              item=p.locator('#content .entry').filter(has_text='追加プリント相談（模擬）'); item.locator('[data-action=task]').click()
+              expect(item).to_contain_text('完了'); save(p,'lite-task-completed','管理者簡易DEMO',p,'#content .entry:has-text("追加プリント相談（模擬）")')
+
+          def staff_cycle(p):
+              lite_login(p,'staff'); p.locator('[data-action=advance][data-id="1"]').click()
+              text(p,'#status','進捗を保存しました'); text(p,'#content','受付済み')
+              save(p,'lite-staff-reception','スタッフ・受付簡易DEMO',p,'#content .entry:has-text("DEMO 佐藤家")')
+              p.locator('#roleBack').click(); p.locator('#code').fill('1234'); p.locator('#login button[type=submit]').click()
+              # URL view=staff keeps staff role after login; do not claim independent owner role reflection.
+              text(p,'#content','受付済み')
+
+          FULL=['home','calendar','reservations','booking','today','customers','record','post','tasks','followup','plans','settings','integrations']
+          LITE=['customer','member','staff','system']
+          try:
+              with sync_playwright() as pw:
+                  browser=pw.chromium.launch(headless=True,args=['--no-sandbox','--disable-background-networking'])
+                  for w,h in [(1440,1000),(1024,900),(768,1024),(390,844),(320,740)]:
+                      tag=str(w)
+                      ctx=browser.new_context(viewport={'width':w,'height':h},device_scale_factor=1,locale='ja-JP',timezone_id='Asia/Tokyo',service_workers='block')
+                      ctx.route('**/*',audit); ctx.route_web_socket('**/*',ws_audit)
+                      p=ctx.new_page(); p.on('pageerror',lambda e: errors.append(str(e))); p.set_default_timeout(7000); p.set_default_navigation_timeout(10000)
+                      for v in (FULL if w==1440 else ['home','calendar','today','followup']):
+                          check('full-'+v+'-'+tag,lambda v=v: full_screen(p,v,tag))
+                      for v in LITE:
+                          check('lite-'+v+'-'+tag,lambda v=v: lite_screen(p,v,tag))
+                      if w==1440:
+                          check('lite-local-booking-change-cancel-reload',lambda: booking_cycle(p))
+                          check('lite-local-selection-delivery-reorder-task',lambda: delivery_cycle(p))
+                          check('lite-local-staff-progress',lambda: staff_cycle(p))
+                      ctx.close()
+                  browser.close()
+          finally:
+              server.shutdown()
+              (OUT/'screen-manifest.json').write_text(json.dumps(screens,ensure_ascii=False,indent=2),encoding='utf-8')
+              (OUT/'network-audit.json').write_text(json.dumps({'requests':requests,'blocked':blocked,'page_errors':errors,'namespace':'loopback only, no default route'},ensure_ascii=False,indent=2),encoding='utf-8')
+              (OUT/'layout.json').write_text(json.dumps(layout,ensure_ascii=False,indent=2),encoding='utf-8')
+              (OUT/'qa.json').write_text(json.dumps({'source_sha':SHA,'tests':tests,'screens':len(screens),'blocked':len(blocked),'page_errors':errors,'limitations':['Independent DEMO, fictional records only','Lite and full owner are different simulated data stores','No production auth, live LINE, real reservation, Google/Square connection or CSV commit','Reload resets DEMO; no durable persistence claimed','Viewport geometry is not proof of all layout or print requirements','Conditional controls not visible remain unverified']},ensure_ascii=False,indent=2),encoding='utf-8')
+          if blocked or errors or any(t['result']=='FAIL' for t in tests) or len([t for t in tests if t['result']=='PASS'])!=52:
+              raise SystemExit('Capture incomplete or safety audit failed; inspect evidence.')
+          PY_CAPTURE
+          python -m py_compile "$RUNNER_TEMP/central-photo-capture.py"
+      - name: Capture in network namespace, fail closed
+        shell: bash
+        run: |
+          set -euo pipefail
+          PYTHON="$(command -v python)"
+          CAPTURE_SOURCE="$GITHUB_WORKSPACE/source"
+          CAPTURE_OUT="$RUNNER_TEMP/central-photo-evidence"
+          CAPTURE_HOME="$HOME"
+          sudo unshare --net -- bash -c '
+            set -euo pipefail
+            ip link set lo up
+            test "$(ip -o link show | wc -l)" -eq 1
+            test -z "$(ip route show default)"
+            test -z "$(ip -6 route show default)"
+            exec runuser -u "$1" -- env -i HOME="$6" PATH=/usr/bin:/bin LANG=C.UTF-8 CAPTURE_SOURCE="$2" CAPTURE_OUT="$3" "$4" "$5"
+          ' isolated "$USER" "$CAPTURE_SOURCE" "$CAPTURE_OUT" "$PYTHON" "$RUNNER_TEMP/central-photo-capture.py" "$CAPTURE_HOME"
+      - name: Upload evidence only
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: CENTRAL-PHOTO-ISOLATED-CAPTURE
+          path: ${{ runner.temp }}/central-photo-evidence/
+          if-no-files-found: error
+          retention-days: 7
