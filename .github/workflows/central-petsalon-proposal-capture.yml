@@ -215,8 +215,8 @@ jobs:
               c,p=context(b,1440,1000)
               try:
                   product(p,'petsalon-support-tutorial.html');expect(p.locator('#nextWorkflowCard')).to_be_visible();save(p,'product-tutorial-four-stage','owner',PRODUCT_SHA,'fixed source isolated read-only tutorial','#nextWorkflowCard')
-                  for tab,anchor in [('manual','#tab-manual h2'),('customerSearch','#tab-customerSearch h2'),('hotel','#tab-hotel h2'),('followups','#tab-followups h2'),('settings','#settings-panel-basic h2')]:
-                      p.locator('.tab[data-tab="'+tab+'"]').click();expect(p.locator(anchor)).to_be_visible();save(p,'product-tutorial-'+tab,'owner',PRODUCT_SHA,'fixed source isolated read-only tutorial',anchor)
+                  for tab,anchor in [('manual','#tab-manual h2:text-is("電話受付・店頭予約登録")'),('customerSearch','#tab-customerSearch h2:text-is("顧客検索・ペット検索")'),('hotel','#tab-hotel h2:text-is("ペットホテル申込")'),('followups','#tab-followups h2:text-is("LINE案内一覧")'),('settings','#settings-panel-basic h2:text-is("基本設定")')]:
+                      p.locator('.tab[data-tab="'+tab+'"]').click();expect(p.locator(anchor)).to_have_count(1);expect(p.locator(anchor)).to_be_visible();save(p,'product-tutorial-'+tab,'owner',PRODUCT_SHA,'fixed source isolated read-only tutorial',anchor)
                   p.locator('[data-pet-support-open]').click();expect(p.locator('[data-support="tutorial"]')).to_be_visible();p.locator('[data-support="tutorial"]').click();expect(p.locator('#pet-tour-card')).to_be_visible();save(p,'product-tutorial-start','owner',PRODUCT_SHA,'fixed source isolated read-only tutorial')
               finally:c.close()
           
