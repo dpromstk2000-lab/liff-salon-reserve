@@ -1,0 +1,259 @@
+name: CENTRAL PETSALON isolated proposal capture
+on:
+  push:
+    branches:
+      - central-capture-salon-20261217
+    paths:
+      - .github/workflows/central-petsalon-proposal-capture.yml
+permissions:
+  contents: read
+concurrency:
+  group: central-petsalon-capture
+  cancel-in-progress: false
+jobs:
+  capture:
+    if: github.repository == 'dpromstk2000-lab/liff-salon-reserve' && github.ref == 'refs/heads/central-capture-salon-20261217'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Checkout fixed product source only
+        uses: actions/checkout@v4
+        with:
+          repository: dpromstk2000-lab/dpro-pet-salon-liff
+          ref: f0e2d20f01378c150c1bc8961901acfc1be9357c
+          path: product
+          persist-credentials: false
+      - name: Checkout fixed independent demo source only
+        uses: actions/checkout@v4
+        with:
+          repository: dpromstk2000-lab/dpro-line-systems-site
+          ref: cfbaf31566aa8da3aa63464ff3c7cb567f48387b
+          path: demo
+          persist-credentials: false
+      - name: Verify pinned SHA and install dependencies only
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git -C product rev-parse HEAD)" = "f0e2d20f01378c150c1bc8961901acfc1be9357c"
+          test "$(git -C demo rev-parse HEAD)" = "cfbaf31566aa8da3aa63464ff3c7cb567f48387b"
+          test -f product/pet-record.html
+          test -f demo/systems/pet-salon-demo.html
+          python -m pip install playwright==1.55.0
+          python -m playwright install --with-deps chromium
+          sudo apt-get update -qq
+          sudo apt-get install -y fonts-noto-cjk iproute2 util-linux
+      - name: Stage isolated capture script
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/central-petsalon-evidence"
+          cat > "$RUNNER_TEMP/central-petsalon-capture.py" <<'PY_CAPTURE'
+          import datetime as dt, functools, hashlib, http.server, json, os, pathlib, re, threading, traceback, urllib.parse
+          from playwright.sync_api import sync_playwright, expect
+          PRODUCT=pathlib.Path(os.environ['PRODUCT_SOURCE']).resolve()
+          DEMO=pathlib.Path(os.environ['DEMO_SOURCE']).resolve()
+          OUT=pathlib.Path(os.environ['CAPTURE_OUT']).resolve()
+          OUT.mkdir(parents=True,exist_ok=True)
+          PRODUCT_SHA='f0e2d20f01378c150c1bc8961901acfc1be9357c'
+          DEMO_SHA='cfbaf31566aa8da3aa63464ff3c7cb567f48387b'
+          # Only the checked-in static HTML/CSS/JS/images are served. No .git, text exports, or arbitrary code execution.
+          class Static(http.server.SimpleHTTPRequestHandler):
+              def translate_path(self,path):
+                  u=urllib.parse.urlsplit(path).path
+                  parts=pathlib.PurePosixPath(urllib.parse.unquote(u)).parts[1:]
+                  if not parts or any(p.startswith('.') or p in ('..','') for p in parts): return '/nonexistent'
+                  root={'product':PRODUCT,'demo':DEMO}.get(parts[0])
+                  if root is None or len(parts)<2:return '/nonexistent'
+                  f=root.joinpath(*parts[1:]).resolve()
+                  if not f.is_relative_to(root) or f.suffix.lower() not in {'.html','.js','.css','.png','.jpg','.jpeg','.webp','.svg','.ico','.woff','.woff2','.pdf'}:return '/nonexistent'
+                  return str(f)
+              def log_message(self,*args):pass
+              def do_POST(self): self.send_error(405)
+          server=http.server.ThreadingHTTPServer(('127.0.0.1',0),Static)
+          threading.Thread(target=server.serve_forever,daemon=True).start()
+          BASE=f'http://127.0.0.1:{server.server_port}/'
+          TODAY=dt.datetime.now(dt.timezone(dt.timedelta(hours=9))).date()
+          def day(n=0):return (TODAY+dt.timedelta(days=n)).isoformat()
+          owner={'id':'fixture-owner','owner_name':'架空撮影QA','phone':'00000000000'}
+          pet={'id':'fixture-pet','pet_name':'モカ（架空）','breed':'トイプードル','age':4,'weight_kg':4.2,'health_notes':'架空：皮膚の状態を確認','dislike_notes':'架空：足先'}
+          # This is a synthetic attachment, not a pet photo. No photo is fabricated as a real photo.
+          from base64 import b64encode
+          svg='<svg xmlns="http://www.w3.org/2000/svg" width="400" height="260"><rect width="400" height="260" fill="#eee5d9"/><text x="20" y="130" font-size="25" fill="#664e42">QA FIXTURE / NOT A PHOTO</text></svg>'
+          photo_uri='data:image/svg+xml;base64,'+b64encode(svg.encode()).decode()
+          record={'id':'fixture-record','reservation_id':'fixture-res','record_date':day(),'staff_id':'fixture-staff','menu_done':'シャンプー＋全身カット','option_names':['爪切り'],'weight_kg':4.2,'next_recommend_date':day(28),'photos':[{'id':'fixture-photo','signed_url':photo_uri,'photo_type':'after','caption':'架空の画像添付検証（実写真ではない）','owner_share_allowed':False,'size_bytes':len(svg)}]}
+          last={**record,'id':'fixture-last','reservation_id':'fixture-res-last','record_date':day(-28),'photos':[]}
+          settings={'shop_name':'DPRO 架空ペットサロン','open_time':'09:00','close_time':'18:00','reservation_slot_minutes':30,'max_reservations_per_day':6,'max_reservations_per_slot':2,'max_pets_per_group':3,'allow_multi_pet_same_time':True,'regular_holidays':[],'hotel_max_pets_per_day':3,'hotel_operation_mode':'holiday_handoff','hotel_holiday_stay_allowed':True,'hotel_holiday_checkin_allowed':True,'hotel_holiday_checkout_allowed':True,'hotel_holiday_handoff_start':'10:00','hotel_holiday_handoff_end':'11:00','size_pricing_enabled':True}
+          requests=[]; blocked=[]; unexpected=[]; errors=[]; screens=[]; tests=[]; rebook=[]
+          API_ORIGINS={'https://dpro-pet-salon-api.dpromstk2000.workers.dev','https://dpro-pet-salon-next-api.dpromstk2000.workers.dev'}
+          AUTH='https://dpro-owner-auth-general.dpromstk2000.workers.dev'
+          SDK='https://static.line-scdn.net/liff/edge/2/sdk.js'
+          # Only explicit read fixtures and one known browser-local rebook POST. No generic success fallback.
+          def fixture(path,method,req):
+              if method=='GET':
+                  rows={
+                      '/api/admin/pet-chart':{'pet':pet,'customer':owner,'records':[record,last],'staff':[{'id':'fixture-staff','staff_name':'架空スタッフA'}],'vaccinations':[{'id':'fixture-vax','vaccination_type':'rabies','vaccination_name':'狂犬病（架空）','vaccinated_on':day(-30),'expires_on':day(335),'status':'confirmed','note':'撮影用架空記録'}],'vaccination_summary':{'confirmed_count':1,'unconfirmed_count':0,'expired_count':0}},
+                      '/api/admin/settings':{'settings':settings},
+                      '/api/admin/hotel-special-days':{'days':[{'hotel_date':day(7),'reason':'架空の特別営業日','stay_allowed':True,'checkin_allowed':False,'checkout_allowed':True}]},
+                      '/api/admin/reception-board':{'reservations':[{'reservation':{'id':'fixture-res','reservation_time':'10:00','service_name':'シャンプー＋全身カット','pet_id':pet['id']},'customer':owner,'pet':pet,'workflow_status':'confirmed'}]},
+                      '/api/admin/checkin-history':{'history':[{'pet_name':'ラテ（架空）','owner_name':owner['owner_name'],'reservation_time':'09:30','service_name':'シャンプー','workflow_status':'checked_in','checked_in_at':day()+'T09:30:00+09:00','checkin_channel':'ipad'}]},
+                      '/api/admin/extension-settings':{'settings':{'qr_checkin_enabled':True}},
+                      '/api/admin/demo/qr-checkin/status':{'prepared':False},
+                      '/api/admin/demo/rebook/status':{'prepared':False},
+                      '/api/admin/rebook/requests':{'requests':rebook or [{'id':'fixture-rebook','pet_name':pet['pet_name'],'owner_name':owner['owner_name'],'request_no':'QA-FICT-001','created_at':day(),'request_mode':'same','status':'pending','requested_menu':record['menu_done'],'requested_options':['爪切り'],'previous_record_date':day(-28),'preferred_slots':[{'date':day(i),'time':'10:00'} for i in (7,8,9)],'customer_note':'撮影用架空希望'}]},
+                      '/api/public/rebook/settings':{'shop_name':settings['shop_name'],'enabled':True,'max_choices':3,'min_date':day(7),'message':'撮影用架空データ'},
+                      '/api/public/rebook/customer':{'found':True,'customer':owner,'pets':[{**pet,'last_record':last},{'id':'fixture-pet2','pet_name':'ラテ（架空）','breed':'チワワ'}]},
+                      '/api/public/rebook/available-times':{'times':[{'time':'10:00','can_reserve':True},{'time':'10:30','can_reserve':True}]},
+                  }
+                  if path in rows:return {'ok':True,**rows[path]}
+              if method=='POST' and path=='/api/public/rebook/request':
+                  data=req.post_data_json
+                  assert data['pet_id']==pet['id'] and len(data['preferred_slots'])==3 and data['phone']==owner['phone']
+                  rebook.append({'id':'fixture-rebook','request_no':'QA-FICT-002','pet_name':pet['pet_name'],'owner_name':owner['owner_name'],'created_at':day(),'request_mode':data['request_mode'],'status':'pending','requested_menu':data['requested_menu'],'requested_options':data['requested_options'],'preferred_slots':data['preferred_slots'],'customer_note':'撮影用架空希望','previous_record_date':day(-28)})
+                  return {'ok':True,'public_message':'架空の次回予約希望を受け付けました。実送信なし。'}
+              return None
+          
+          def audit(route):
+              r=route.request; u=urllib.parse.urlsplit(r.url); origin=f'{u.scheme}://{u.netloc}'
+              rec={'method':r.method,'url':origin+u.path} # Never log query, headers, credentials or request body.
+              try:
+                  if r.url.startswith(BASE) and r.method in ('GET','HEAD'):
+                      requests.append({**rec,'action':'loopback-static'});route.continue_();return
+                  data=None
+                  if origin==AUTH and u.path=='/auth/session' and r.method=='GET':
+                      data={'ok':True,'systemCode':'PETSALON','facilityCode':'pet_salon_demo','userName':'架空撮影QA'}
+                  elif origin in API_ORIGINS:data=fixture(u.path,r.method,r)
+                  if data is not None:
+                      requests.append({**rec,'action':'browser-fulfilled-fictional-fixture'});route.fulfill(status=200,json=data,headers={'access-control-allow-origin':'*','access-control-allow-headers':'*'});return
+                  # Explicitly deny LINE SDK; LIFF_ID is empty in pinned config. No replacement SDK or auth bypass.
+                  if r.url==SDK and r.method=='GET':
+                      blocked.append({**rec,'reason':'expected LINE SDK disabled'});route.abort();return
+                  unexpected.append(rec);route.abort()
+              except Exception as e:
+                  unexpected.append({**rec,'error':str(e)});route.abort()
+          
+          def save(p,name,role,sha,mode,anchor=None):
+              if anchor:p.locator(anchor).scroll_into_view_if_needed()
+              p.evaluate('() => document.fonts.ready.then(()=>true)')
+              f=OUT/(name+'.png');p.screenshot(path=str(f),animations='disabled',full_page=False)
+              screens.append({'file':f.name,'sha256':hashlib.sha256(f.read_bytes()).hexdigest(),'source_sha':sha,'role':role,'route':p.url,'viewport':p.viewport_size,'utc':dt.datetime.now(dt.timezone.utc).isoformat(),'mode':mode,'result':'PASS','limitations':'架空データ、実API・実認証・LINE送信・本番確認なし'})
+          
+          def check(name,fn):
+              before=len(screens)
+              try:fn();tests.append({'name':name,'result':'PASS'})
+              except Exception as e:
+                  for s in screens[before:]:s['result']='REVIEW'
+                  tests.append({'name':name,'result':'FAIL','error':repr(e)});traceback.print_exc()
+          
+          def context(browser,w,h,mock=False):
+              c=browser.new_context(viewport={'width':w,'height':h},device_scale_factor=1,locale='ja-JP',timezone_id='Asia/Tokyo',service_workers='block')
+              c.route('**/*',audit)
+              if mock:
+                  # Fictional session only on loopback product pages, validated by original auth guard against the mocked endpoint.
+                  c.add_init_script("if(location.hostname==='127.0.0.1' && location.pathname.startsWith('/product/')) localStorage.setItem('dpro_owner_session:GENERAL:PETSALON:pet_salon_demo','QA-FICTIONAL-NOT-A-CREDENTIAL');")
+              p=c.new_page();p.on('pageerror',lambda e:errors.append(str(e)));p.set_default_timeout(7000)
+              return c,p
+          MODE='fixed source independent DEMO / in-memory fictional data'
+          MOCK='fixed product source / browser-only explicit fictional API fixtures; not production authentication'
+          def demo(p,role,view):
+              p.goto(BASE+'demo/systems/pet-salon-demo.html?role='+role+'&view='+view,wait_until='domcontentloaded')
+              if role!='customer':p.locator('#code').fill('1234');p.locator('#enter').click()
+              expect(p.locator('#app')).to_be_visible()
+          def nav(p,view):p.locator('#menu [data-go="'+view+'"]').click()
+          def title(p,text):expect(p.locator('#title')).to_have_text(text)
+          def product(p,path):p.goto(BASE+'product/'+path,wait_until='domcontentloaded')
+          def test_demo(b,w,h,role,view,heading):
+              c,p=context(b,w,h)
+              try:
+                  demo(p,role,view);title(p,heading);expect(p.locator('#body')).not_to_be_empty();save(p,f'demo-{role}-{view}-{w}',role,DEMO_SHA,MODE)
+              finally:c.close()
+          
+          def demo_cycle(b):
+              c,p=context(b,1440,1000)
+              try:
+                  demo(p,'owner','dashboard');nav(p,'manual');p.locator('#bookDate').fill(day(2));p.locator('#bookTime').select_option('10:00');p.locator('#bookPets').select_option(['p1','p2']);expect(p.locator('#bookingEstimate')).to_contain_text('合計目安');save(p,'demo-multipet-booking','owner',DEMO_SHA,MODE);p.locator('#saveBooking').click();expect(p.locator('#message')).to_contain_text('体験予約を登録');save(p,'demo-booking-saved','owner',DEMO_SHA,MODE)
+                  p.locator('[data-role="customer"]').click();title(p,'ペット会員証');nav(p,'booking');expect(p.locator('#body')).to_contain_text(day(2));save(p,'demo-customer-reflected','customer',DEMO_SHA,MODE)
+                  p.locator('[data-role="owner"]').click();p.locator('#code').fill('1234');p.locator('#enter').click();nav(p,'progress');r=p.locator('.record').filter(has_text='ココ');r.locator('[data-step]').click();expect(r).to_contain_text('受付済');r.locator('[data-step]').click();expect(r).to_contain_text('施術中');r.locator('[data-step]').click();expect(r).to_contain_text('完了');save(p,'demo-progress-completed','owner',DEMO_SHA,MODE)
+                  nav(p,'hotel');p.locator('[data-hotel="1"]').click();expect(p.locator('#body')).to_contain_text('受付済');save(p,'demo-hotel-accepted','owner',DEMO_SHA,MODE)
+                  nav(p,'templates');p.locator('#template').fill('架空の次回来店ご案内');p.locator('#saveTemplate').click();expect(p.locator('#message')).to_contain_text('保存');save(p,'demo-template-saved','owner',DEMO_SHA,MODE)
+                  p.reload();p.locator('#code').fill('1234');p.locator('#enter').click();nav(p,'hotel');expect(p.locator('[data-hotel="1"]')).to_be_visible()
+              finally:c.close()
+          
+          def chart(b):
+              c,p=context(b,1440,1000,True)
+              try:
+                  product(p,'pet-record.html?pet_id=fixture-pet&reservation_id=fixture-res&record_id=fixture-record&record_date='+day());expect(p.locator('#petName')).to_contain_text('モカ');expect(p.locator('#recordId')).to_have_value('fixture-record');save(p,'product-chart','staff',PRODUCT_SHA,MOCK)
+                  for tab,selector,txt in [('photos','#photoGallery','架空の画像添付検証'),('vaccines','#vaccineList','狂犬病'),('history','#historyList','シャンプー')]:
+                      p.locator('[data-tab="'+tab+'"]').click();expect(p.locator(selector)).to_contain_text(txt);save(p,'product-chart-'+tab,'staff',PRODUCT_SHA,MOCK,selector)
+                  p.locator('[data-pet-support-open]').click();expect(p.locator('dialog[aria-label="操作サポート"]')).to_be_visible();expect(p.locator('[data-support]')).to_have_count(3);save(p,'product-support-cards','staff',PRODUCT_SHA,MOCK)
+              finally:c.close()
+          def reception(b):
+              c,p=context(b,1024,900,True)
+              try:
+                  product(p,'reception.html');expect(p.locator('#board')).to_contain_text('モカ');expect(p.locator('#toggleQrBtn')).to_contain_text('ON');save(p,'product-reception','reception',PRODUCT_SHA,MOCK,'#board')
+                  p.locator('[data-tab="history"]').click();expect(p.locator('#history')).to_contain_text('ラテ');save(p,'product-reception-history','reception',PRODUCT_SHA,MOCK,'#history')
+              finally:c.close()
+          def hotel_settings(b):
+              c,p=context(b,1440,1000,True)
+              try:
+                  product(p,'hotel-settings.html');expect(p.locator('#capacity')).to_have_value('3');expect(p.locator('#specialList')).to_contain_text('架空の特別営業日');save(p,'product-hotel-settings','owner',PRODUCT_SHA,MOCK)
+                  save(p,'product-hotel-special-days','owner',PRODUCT_SHA,MOCK,'#specialList')
+              finally:c.close()
+          def repeat(b):
+              c,p=context(b,390,844,True)
+              try:
+                  product(p,'repeat-booking.html');expect(p.locator('#shopName')).to_contain_text('架空');p.locator('#phone').fill(owner['phone']);p.locator('#lookupBtn').click();expect(p.locator('#petList')).to_contain_text('ラテ');save(p,'product-rebook-pets','customer',PRODUCT_SHA,MOCK,'#petList');p.locator('[data-pet="fixture-pet"]').click();expect(p.locator('#menu')).to_have_value(record['menu_done']);save(p,'product-rebook-last','customer',PRODUCT_SHA,MOCK,'#requestCard')
+                  for i in range(3):
+                      p.locator('#slotDate'+str(i)).fill(day(7+i));p.locator('#slotTime'+str(i)).select_option('10:00')
+                  save(p,'product-rebook-three-choices','customer',PRODUCT_SHA,MOCK,'#slotList');p.locator('#submitBtn').click();expect(p.locator('#completeMessage')).to_contain_text('実送信なし');save(p,'product-rebook-complete','customer',PRODUCT_SHA,MOCK,'#completeMessage')
+              finally:c.close()
+              c,p=context(b,1440,1000,True)
+              try:
+                  product(p,'rebook-admin.html');expect(p.locator('#list')).to_contain_text('QA-FICT-002');save(p,'product-rebook-admin','owner',PRODUCT_SHA,MOCK,'#list')
+              finally:c.close()
+          
+          def tutorial(b):
+              c,p=context(b,1440,1000)
+              try:
+                  product(p,'petsalon-support-tutorial.html');expect(p.locator('#nextWorkflowCard')).to_be_visible();save(p,'product-tutorial-four-stage','owner',PRODUCT_SHA,'fixed source isolated read-only tutorial','#nextWorkflowCard')
+                  for tab,anchor in [('manual','#tab-manual h2'),('customerSearch','#tab-customerSearch h2'),('hotel','#tab-hotel h2'),('followups','#tab-followups h2'),('settings','#settings-panel-basic h2')]:
+                      p.locator('.tab[data-tab="'+tab+'"]').click();expect(p.locator(anchor)).to_be_visible();save(p,'product-tutorial-'+tab,'owner',PRODUCT_SHA,'fixed source isolated read-only tutorial',anchor)
+                  p.locator('[data-pet-support-open]').click();expect(p.locator('[data-support="tutorial"]')).to_be_visible();p.locator('[data-support="tutorial"]').click();expect(p.locator('#pet-tour-card')).to_be_visible();save(p,'product-tutorial-start','owner',PRODUCT_SHA,'fixed source isolated read-only tutorial')
+              finally:c.close()
+          
+          try:
+              with sync_playwright() as pw:
+                  b=pw.chromium.launch(headless=True,args=['--no-sandbox','--disable-background-networking'])
+                  for w,h,role,view,heading in [(1440,1000,'owner',v,t) for v,t in [('dashboard','今日の管理'),('calendar','予約カレンダー'),('manual','電話・店頭予約'),('customers','顧客・ペット検索'),('chart','ペットカルテ'),('hotel','ホテル申込'),('followups','再来店・LINE案内'),('settings','店舗設定'),('menus','メニュー・料金'),('check','SYSTEM CHECK'),('guide','操作ガイド')]]+[(1024,900,'ipad',v,t) for v,t in [('dashboard','今日の管理'),('progress','施術進捗'),('reception','受付・チェックイン'),('chart','ペットカルテ')]]+[(w,h,'customer',v,t) for w,h in [(390,844),(320,740)] for v,t in [('member','ペット会員証'),('booking','予約体験')]]:
+                      check(f'demo-{role}-{view}-{w}',lambda w=w,h=h,role=role,view=view,heading=heading:test_demo(b,w,h,role,view,heading))
+                  for name,fn in [('demo-cycle',demo_cycle),('product-chart',chart),('product-reception',reception),('product-hotel-settings',hotel_settings),('product-repeat-booking',repeat),('product-tutorial',tutorial)]:check(name,lambda fn=fn:fn(b))
+                  b.close()
+          finally:
+              server.shutdown()
+              (OUT/'screen-manifest.json').write_text(json.dumps(screens,ensure_ascii=False,indent=2))
+              (OUT/'network-audit.json').write_text(json.dumps({'requests':requests,'expected_blocked':blocked,'unexpected_blocked':unexpected,'page_errors':errors,'external_network':'namespace loopback only, external API requests fulfilled in browser; no actual external GET/POST'},ensure_ascii=False,indent=2))
+              (OUT/'qa.json').write_text(json.dumps({'product_sha':PRODUCT_SHA,'demo_sha':DEMO_SHA,'tests':tests,'screens':len(screens),'expected_blocked':len(blocked),'unexpected_blocked':len(unexpected),'page_errors':errors,'limitations':['Independent DEMO does not implement four-stage production progress or full vaccine/photo histories.','Product API fixtures only, no production API, LINE or authentication proof.','Actual owner/iPad operations, customer change/cancel, actual hotel application, QR print/checkin, system-check backend and final document QA still require separate evidence.','Synthetic attachment is NOT a photograph. No production data.']},ensure_ascii=False,indent=2))
+          if unexpected or errors or any(t['result']!='PASS' for t in tests) or len(tests)!=25:raise SystemExit('Capture incomplete or unexpected blocked requests/page errors: REVIEW evidence, do not publish.')
+          PY_CAPTURE
+          python -m py_compile "$RUNNER_TEMP/central-petsalon-capture.py"
+      - name: Capture in network namespace, fail closed
+        shell: bash
+        run: |
+          set -euo pipefail
+          PYTHON="$(command -v python)"
+          sudo unshare --net -- bash -c '
+            set -euo pipefail
+            ip link set lo up
+            test "$(ip -o link show | wc -l)" -eq 1
+            test -z "$(ip route show default)"
+            test -z "$(ip -6 route show default)"
+            printf "loopback-only; IPv4 and IPv6 default routes absent\n" > "$4/namespace-check.txt"
+            exec runuser -u "$1" -- env -i HOME="$5" PATH=/usr/bin:/bin LANG=C.UTF-8 PRODUCT_SOURCE="$2" DEMO_SOURCE="$3" CAPTURE_OUT="$4" "$6" "$7"
+          ' isolated "$USER" "$GITHUB_WORKSPACE/product" "$GITHUB_WORKSPACE/demo" "$RUNNER_TEMP/central-petsalon-evidence" "$HOME" "$PYTHON" "$RUNNER_TEMP/central-petsalon-capture.py"
+      - name: Upload evidence only
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: CENTRAL-PETSALON-ISOLATED-CAPTURE
+          path: ${{ runner.temp }}/central-petsalon-evidence/
+          if-no-files-found: error
+          retention-days: 7
