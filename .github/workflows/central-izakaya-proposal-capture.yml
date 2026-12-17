@@ -1,0 +1,232 @@
+name: CENTRAL IZAKAYA isolated proposal capture
+on:
+  push:
+    branches:
+      - central-capture-salon-20261217
+    paths:
+      - .github/workflows/central-izakaya-proposal-capture.yml
+permissions:
+  contents: read
+concurrency:
+  group: central-izakaya-capture
+  cancel-in-progress: false
+jobs:
+  capture:
+    if: github.repository == 'dpromstk2000-lab/liff-salon-reserve' && github.ref == 'refs/heads/central-capture-salon-20261217'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - name: Checkout fixed IZAKAYA source read-only
+        uses: actions/checkout@v4
+        with:
+          repository: dpromstk2000-lab/izakaya-liff-demo
+          ref: f328052dd8bad85cfe154861c34fc940cb998868
+          path: source
+          persist-credentials: false
+          submodules: false
+          fetch-depth: 1
+      - name: Verify fixed SHA and stage browser dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git -C source rev-parse HEAD)" = "f328052dd8bad85cfe154861c34fc940cb998868"
+          for f in izakaya-owner-demo-r2.html index.html owner-ipad.html admin.html izakaya-public-demo-r1.js; do test -f "source/$f"; done
+          python -m pip install playwright==1.55.0
+          PLAYWRIGHT_BROWSERS_PATH="$RUNNER_TEMP/central-izakaya-browsers" python -m playwright install --with-deps chromium
+          sudo apt-get update -qq
+          sudo apt-get install -y fonts-noto-cjk iproute2 util-linux
+          # Same staged dependency as existing R13C public QA. No product code is executed here.
+          curl --fail --location --retry 2 https://cdn.tailwindcss.com -o "$RUNNER_TEMP/central-izakaya-tailwind.js"
+          test -s "$RUNNER_TEMP/central-izakaya-tailwind.js"
+      - name: Stage isolated capture script
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/central-izakaya-evidence" "$RUNNER_TEMP/central-izakaya-home"
+          cat > "$RUNNER_TEMP/central-izakaya-capture.py" <<'PY_CAPTURE'
+          import datetime as dt, functools, hashlib, http.server, json, os, pathlib, struct, threading, traceback, re
+          from urllib.parse import urlsplit
+          from zoneinfo import ZoneInfo
+          from playwright.sync_api import sync_playwright, expect
+          SOURCE=pathlib.Path(os.environ['CAPTURE_SOURCE']).resolve()
+          OUT=pathlib.Path(os.environ['CAPTURE_OUT']).resolve(); OUT.mkdir(parents=True,exist_ok=True)
+          TAILWIND=pathlib.Path(os.environ['CAPTURE_TAILWIND']).read_bytes()
+          SHA='f328052dd8bad85cfe154861c34fc940cb998868'
+          allowed={'izakaya-owner-demo-r2.html','index.html','owner-ipad.html','admin.html','demo-guide.html','izakaya-public-demo-r1.js','r13c-izakaya-content.js','r13c-izakaya-support.js','r13c-izakaya-support.css','guide.html','r13c-izakaya-doc.js','r13c-izakaya-manual.html','tutorial.html','dpro-tutorial-first10.js','dpro-release.json'}
+          class Handler(http.server.SimpleHTTPRequestHandler):
+              def do_GET(self):
+                  if urlsplit(self.path).path.lstrip('/') not in allowed:
+                      self.send_error(403); return
+                  super().do_GET()
+              def do_HEAD(self):
+                  if urlsplit(self.path).path.lstrip('/') not in allowed:
+                      self.send_error(403); return
+                  super().do_HEAD()
+              def log_message(self,*args): pass
+          server=http.server.ThreadingHTTPServer(('127.0.0.1',0),functools.partial(Handler,directory=str(SOURCE)))
+          threading.Thread(target=server.serve_forever,daemon=True).start(); BASE=f'http://127.0.0.1:{server.server_port}/'
+          screens=[]; requests=[]; blocked=[]; expected_external=[]; staged=[]; errors=[]; tests=[]; http_errors=[]
+          # Browser route is a second barrier; OS namespace is the first. External resources
+          # are NEVER fetched by the browser. Exact staged Tailwind bytes are served locally.
+          def audit(route):
+              r=route.request; u=urlsplit(r.url); rec={'method':r.method,'url':r.url}; requests.append(rec)
+              if r.method not in ('GET','HEAD'):
+                  blocked.append({**rec,'reason':'HTTP mutation'}); route.abort(); return
+              if r.url.startswith(BASE) and u.path.lstrip('/') in allowed:
+                  route.continue_(); return
+              if r.url.rstrip('/')=='https://cdn.tailwindcss.com':
+                  staged.append(rec); route.fulfill(status=200,content_type='application/javascript',body=TAILWIND); return
+              if u.scheme=='https' and (u.hostname in ('fonts.googleapis.com','fonts.gstatic.com') or (u.hostname=='static.line-scdn.net' and u.path=='/liff/edge/2/sdk.js')):
+                  expected_external.append({**rec,'reason':'font or unused LIFF SDK blocked; demo only'}); route.abort(); return
+              blocked.append({**rec,'reason':'non-allowlisted destination or API'}); route.abort()
+          def save(p,name,role,anchor=None,full=False):
+              if anchor: p.locator(anchor).first.scroll_into_view_if_needed()
+              p.evaluate('() => document.fonts.ready.then(()=>true)')
+              p.wait_for_timeout(120)
+              f=OUT/(name+'.png'); p.screenshot(path=str(f),animations='disabled',full_page=full)
+              w,h=struct.unpack('>II',f.read_bytes()[16:24]); assert w>0 and h>0
+              screens.append({'file':f.name,'sha256':hashlib.sha256(f.read_bytes()).hexdigest(),'source_sha':SHA,'role':role,'route':p.url,'viewport':p.viewport_size,'dimensions':{'width':w,'height':h},'utc':dt.datetime.now(dt.timezone.utc).isoformat(),'mode':'fixed SHA, loopback namespace, existing demo mock/local fictional data; no production API; Tailwind staged if needed','capture_anchor':anchor,'full_page':full})
+          def check(name,fn):
+              try: fn(); tests.append({'name':name,'result':'PASS'}); print('PASS',name,flush=True)
+              except Exception as e: tests.append({'name':name,'result':'FAIL','error':repr(e)}); print('FAIL',name,repr(e),flush=True); traceback.print_exc(); raise
+          def context(b,w,h):
+              c=b.new_context(viewport={'width':w,'height':h},device_scale_factor=1,locale='ja-JP',timezone_id='Asia/Tokyo',service_workers='block')
+              c.route('**/*',audit)
+              p=c.new_page(); p.set_default_timeout(7000); p.on('pageerror',lambda e:errors.append(str(e)))
+              p.on('response',lambda r:http_errors.append({'url':r.url,'status':r.status}) if r.url.startswith(BASE) and r.status>=400 else None)
+              return c,p
+          def nav(p,key):
+              p.locator(f'#nav [data-view="{key}"]').click(); expect(p.locator(f'#nav [data-view="{key}"]')).to_have_attribute('aria-current','true')
+          def login(p):
+              p.goto(BASE+'izakaya-owner-demo-r2.html',wait_until='domcontentloaded'); p.locator('#code').fill('1234'); p.locator('#loginButton').click(); expect(p.locator('#app')).to_be_visible(); expect(p.locator('#title')).to_have_text('営業ダッシュボード')
+          def record_date(p,d):
+              nav(p,'reservations'); p.locator('#selectedDate').fill(d); p.locator('#selectedDate').dispatch_event('change'); expect(p.locator('#content .record').first).to_be_visible()
+          def dialog_answers(p,answers,click):
+              a=iter(answers); seen=[]
+              def handler(d):
+                  seen.append(d.type); val=next(a,None)
+                  if d.type=='prompt': d.accept(str(val)) if val is not None else d.dismiss()
+                  else: d.accept() if val is not None else d.dismiss()
+              p.on('dialog',handler)
+              try: click()
+              finally: p.remove_listener('dialog',handler)
+              assert len(seen)==len(answers),seen
+          TODAY=dt.datetime.now(ZoneInfo('Asia/Tokyo')).date()
+          # Source seed skips Wednesday; select a deterministic day with 3+ rows for state tests.
+          D=next((TODAY+dt.timedelta(days=i)).isoformat() for i in range(18) if (TODAY+dt.timedelta(days=i)).weekday()!=2 and (4 if i==0 else (i*7+3)%4)>=3)
+          FUTURE=(TODAY+dt.timedelta(days=10)).isoformat()
+          REMINDER=next((TODAY+dt.timedelta(days=i)).isoformat() for i in range(1,18) if (TODAY+dt.timedelta(days=i)).weekday()!=2 and (i*7+3)%4>=2 and (TODAY+dt.timedelta(days=i)).isoformat()!=D)
+          try:
+            with sync_playwright() as pw:
+              b=pw.chromium.launch(headless=True,args=['--no-sandbox','--disable-background-networking','--disable-sync','--no-first-run'])
+              for w,h in [(1440,1050),(1024,900),(768,1024),(390,844),(320,740)]:
+                c,p=context(b,w,h); tag=str(w)
+                try:
+                  check('owner-login-'+tag,lambda:login(p))
+                  def overview():
+                    record_date(p,D); nav(p,'dashboard'); expect(p.locator('.metric')).to_have_count(6); expect(p.locator('.metric').nth(0)).to_contain_text('組'); expect(p.locator('.metric').nth(1)).to_contain_text('名'); save(p,'owner-dashboard-'+tag,'owner R2')
+                  check('owner-metrics-'+tag,overview)
+                  def calendars():
+                    nav(p,'calendar')
+                    for mode in ('month','week','day') if w==1440 else ('week',):
+                      p.locator(f'[data-mode="{mode}"]').click(); expect(p.locator(f'[data-mode="{mode}"]')).to_have_attribute('aria-current','true'); expect(p.locator(f'[data-date="{D}"]')).to_be_visible(); p.locator(f'[data-date="{D}"]').click(); expect(p.locator('#content .record').first).to_be_visible(); save(p,f'owner-calendar-{mode}-{tag}','owner R2',anchor='#content .panel')
+                  check('owner-calendar-'+tag,calendars)
+                  def views():
+                    for v,marker in [('reservations','.record'),('prep','.record'),('shop','#shopMessage'),('notifications','#reminderDate'),('settings','#saveSettings'),('check','#reset')]:
+                      nav(p,v); expect(p.locator(marker).first).to_be_visible();
+                      if w==1440 or v in ('reservations','settings'): save(p,f'owner-{v}-{tag}','owner R2',full=w==1440 and v in ('settings','reservations'))
+                  check('owner-views-'+tag,views)
+                  if w==1440:
+                    def status_cycle():
+                      record_date(p,D); p.locator('#filter').select_option('all'); row=p.locator('.record').filter(has=p.locator('[data-status="confirmed"]')).first; rid=row.locator('[data-status="confirmed"]').get_attribute('data-id'); assert rid
+                      dialog_answers(p,['yes'],lambda:row.locator('[data-status="confirmed"]').click()); expect(p.locator('#toast')).to_contain_text('DEMO内保存済み'); expect(p.locator(f'[data-status="completed"][data-id="{rid}"]')).to_be_visible(); save(p,'owner-confirmed','owner R2',anchor=f'[data-id="{rid}"]')
+                      dialog_answers(p,['yes'],lambda:p.locator(f'[data-status="completed"][data-id="{rid}"]').click()); p.locator('#filter').select_option('completed'); expect(p.locator('.record')).to_have_count(1); expect(p.locator('.record .tag').last).to_have_text('来店済み'); save(p,'owner-completed','owner R2',anchor='.record')
+                      p.locator('#filter').select_option('all'); cancel=p.locator('[data-status="cancelled_shop"]').first; cid=cancel.get_attribute('data-id'); dialog_answers(p,['yes','架空取消理由'],lambda:cancel.click()); p.locator('#filter').select_option('cancelled_shop'); expect(p.locator('.record .tag').last).to_have_text('店舗キャンセル'); save(p,'owner-cancelled','owner R2',anchor='.record'); p.locator('#filter').select_option('all')
+                      no=p.locator('[data-status="no_show"]').first; nid=no.get_attribute('data-id'); dialog_answers(p,['yes','架空無断理由'],lambda:no.click()); p.locator('#filter').select_option('no_show'); expect(p.locator('.record .tag').last).to_have_text('無断キャンセル'); save(p,'owner-no-show','owner R2',anchor='.record')
+                      p.locator('#filter').select_option('all'); dialog_answers(p,['常連','架空撮影QAメモ'],lambda:p.locator(f'[data-customer="{rid}"]').click()); expect(p.locator('#content')).to_contain_text('架空撮影QAメモ'); save(p,'owner-customer-memo','owner R2',anchor=f'[data-customer="{rid}"]')
+                      # Reload the existing browser storage, select the same date and verify state/memo.
+                      p.reload(wait_until='domcontentloaded'); expect(p.locator('#app')).to_be_visible(); record_date(p,D); expect(p.locator('#content')).to_contain_text('架空撮影QAメモ'); expect(p.locator('#content')).to_contain_text('店舗キャンセル'); expect(p.locator('#content')).to_contain_text('無断キャンセル'); save(p,'owner-reloaded','owner R2',full=True)
+                    check('owner-status-customer-reload',status_cycle)
+                    def shop():
+                      nav(p,'shop'); p.locator('[data-shop="few"]').click(); expect(p.locator('[data-shop="few"]')).to_have_attribute('aria-current','true'); p.locator('#shopMessage').fill('残りわずか（架空撮影QA）'); p.locator('#saveShop').click(); expect(p.locator('#toast')).to_contain_text('DEMO内保存済み'); expect(p.locator('#shopMessage')).to_have_value('残りわずか（架空撮影QA）'); save(p,'owner-shop-saved','owner R2')
+                    check('owner-shop-save',shop)
+                    def notifications():
+                      nav(p,'notifications'); p.locator('#reminderDate').fill(REMINDER); p.locator('#reminder').click(); expect(p.locator('#toast')).to_have_text(re.compile(r'模擬リマインド [1-9][0-9]*件')); save(p,'owner-reminder-created','owner R2'); dialog_answers(p,['yes'],lambda:p.locator('#sendMock').click()); expect(p.locator('#content')).to_contain_text('送信待ち 0件'); save(p,'owner-mock-sent','owner R2')
+                    check('owner-notification-simulation',notifications)
+                    def settings():
+                      nav(p,'settings'); p.locator('#dinner-guests').fill('24'); p.locator('#months').select_option('6'); p.locator('#saveSettings').click(); expect(p.locator('#toast')).to_contain_text('DEMO内保存済み'); expect(p.locator('#dinner-guests')).to_have_value('24'); save(p,'owner-settings-saved','owner R2',full=True)
+                      p.locator('#specialDate').fill(FUTURE); p.locator('#specialKind').select_option('closed'); p.locator('#specialNote').fill('架空臨時休業'); p.locator('#saveSpecial').click(); expect(p.locator('.specialrow')).to_contain_text('架空臨時休業'); save(p,'owner-special-closed','owner R2',anchor='.specialrow')
+                      p.reload(wait_until='domcontentloaded'); expect(p.locator('#app')).to_be_visible(); nav(p,'settings'); expect(p.locator('#dinner-guests')).to_have_value('24'); expect(p.locator('#months')).to_have_value('6'); expect(p.locator('.specialrow')).to_contain_text('架空臨時休業'); p.locator(f'[data-delete-special="{FUTURE}"]').click(); expect(p.locator('.specialrow')).to_have_count(0)
+                      p.locator('#specialDate').fill(FUTURE); p.locator('#specialKind').select_option('both'); p.locator('#specialNote').fill('架空特別営業'); p.locator('#saveSpecial').click(); expect(p.locator('.specialrow')).to_contain_text('架空特別営業'); save(p,'owner-special-open','owner R2',anchor='.specialrow')
+                      p.locator(f'[data-delete-special="{FUTURE}"]').click(); expect(p.locator('.specialrow')).to_have_count(0)
+                      p.locator('#specialDate').fill((TODAY-dt.timedelta(days=1)).isoformat()); p.locator('#saveSpecial').click(); expect(p.locator('#toast')).to_contain_text('今日以降'); expect(p.locator('.specialrow')).to_have_count(0)
+                    check('owner-settings-special-reload-validation',settings)
+                    def logout():
+                      nav(p,'check'); expect(p.locator('#content')).to_contain_text('接続先：なし'); save(p,'owner-system-check','owner R2'); p.locator('#logout').click(); expect(p.locator('#login')).to_be_visible(); expect(p.locator('#app')).not_to_be_visible()
+                    check('owner-system-check-logout',logout)
+                finally: c.close()
+              # Customer: original public demo has local in-memory create/change/cancel;
+              # never send a real request, and do not assert cross-role synchronization.
+              for w,h in [(390,844),(320,740),(768,1024)]:
+                c,p=context(b,w,h); tag=str(w)
+                try:
+                  def customer():
+                    p.goto(BASE+'index.html?embed_demo=1',wait_until='domcontentloaded'); expect(p.locator('#profile-box')).to_contain_text('デモ 太郎'); expect(p.locator('#slot-list .slot-btn').first).to_be_visible(); expect(p.locator('#my-reservation-list')).to_contain_text('デモ 太郎'); save(p,'customer-entry-'+tag,'customer public demo',anchor='#reservation-name'); save(p,'customer-existing-'+tag,'customer public demo',anchor='#my-reservation-list')
+                    p.locator('#reserve-date').fill((TODAY+dt.timedelta(days=1)).isoformat()); p.locator('#reserve-date').dispatch_event('change'); p.locator('#reservation-name').fill('架空撮影QA予約'); p.locator('#party-size').select_option('3'); p.locator('#seat-type').select_option('table'); p.locator('.preference-checkbox').first.check(); p.locator('#customer-note').fill('架空の席相談'); p.locator('#slot-list .slot-btn').first.click(); save(p,'customer-input-'+tag,'customer public demo',anchor='#reservation-live-summary'); p.locator('#btn-create-reservation').click(); expect(p.locator('#reservation-confirm-modal')).to_be_visible(); expect(p.locator('#reservation-confirm-body')).to_contain_text('架空撮影QA予約'); save(p,'customer-confirm-'+tag,'customer public demo')
+                    if w==390:
+                      p.get_by_role('button',name='この内容で送信',exact=True).click(); expect(p.locator('#reservation-confirm-modal')).not_to_be_visible(); row=p.locator('#my-reservation-list article').filter(has_text='架空撮影QA予約'); expect(row).to_have_count(1); save(p,'customer-local-created','customer local-only simulation',anchor='#my-reservation-list')
+                      row.get_by_role('button',name='変更',exact=True).click(); expect(p.locator('#change-modal')).to_be_visible(); p.locator('#change-party-size').select_option('5'); p.locator('#change-slot-list .slot-btn').first.click(); save(p,'customer-change-form','customer local-only simulation'); p.get_by_role('button',name='この内容で変更する',exact=True).click(); expect(p.locator('#change-modal')).not_to_be_visible(); expect(row).to_contain_text('5名'); save(p,'customer-local-changed','customer local-only simulation',anchor='#my-reservation-list'); row.get_by_role('button',name='キャンセル',exact=True).click(); expect(row).to_have_count(0); save(p,'customer-local-cancelled','customer local-only simulation',anchor='#my-reservation-list'); p.reload(wait_until='domcontentloaded'); expect(p.locator('#my-reservation-list')).to_contain_text('デモ 太郎'); expect(row).to_have_count(0)
+                    else: p.get_by_role('button',name='修正する',exact=True).click(); expect(p.locator('#reservation-confirm-modal')).not_to_be_visible()
+                  check('customer-form-confirm-local-cycle-'+tag,customer)
+                finally: c.close()
+              for w,h in [(1024,900),(768,1024),(390,844)]:
+                c,p=context(b,w,h); tag=str(w)
+                try:
+                  def ipad():
+                    p.goto(BASE+'owner-ipad.html?embed_demo=1',wait_until='domcontentloaded'); expect(p.locator('#app-section')).to_be_visible(); expect(p.locator('#top-summary')).to_contain_text('6名'); expect(p.locator('#content-area')).to_contain_text('デモ 太郎'); save(p,'ipad-today-'+tag,'iPad read-only public demo',anchor='#top-stats')
+                    for tab,label in [('pending','デモ 花子'),('ready','デモ 太郎'),('notifications','通知'),('history','履歴はありません')]:
+                      p.locator('#tab-'+tab).click(); expect(p.locator('#tab-'+tab)).to_have_class(re.compile(r'\bactive\b')); expect(p.locator('#content-area')).to_contain_text(label); save(p,f'ipad-{tab}-{tag}','iPad read-only public demo',anchor='#content-area')
+                    p.locator('#tab-pending').click(); p.locator('#content-area').get_by_role('button',name='LINE文面',exact=True).first.click(); expect(p.locator('#message-modal')).to_be_visible(); expect(p.locator('#message-textarea')).to_have_value(re.compile('デモ 花子')); save(p,'ipad-line-draft-'+tag,'iPad read-only public demo; draft only'); p.locator('#message-modal').get_by_role('button',name='閉じる',exact=True).click(); expect(p.locator('#message-modal')).not_to_be_visible()
+                  check('ipad-tabs-draft-'+tag,ipad)
+                finally: c.close()
+              c,p=context(b,1440,1050)
+              try:
+                def legacy():
+                  p.goto(BASE+'admin.html?embed_demo=1',wait_until='domcontentloaded'); expect(p.locator('#app-section')).to_be_visible(); expect(p.locator('#reservation-list')).to_contain_text('デモ 太郎'); expect(p.locator('#today-action-list')).to_contain_text('デモ 花子'); save(p,'legacy-priority','legacy PC read-only public demo',anchor='#today-action-list'); save(p,'legacy-reservations','legacy PC read-only public demo',anchor='#reservation-list'); expect(p.locator('#customer-memo-iz-demo-1')).to_be_visible(); save(p,'legacy-customer','legacy PC read-only public demo',anchor='#customer-memo-iz-demo-1'); expect(p.locator('#queued-count')).to_be_visible(); save(p,'legacy-notifications','legacy PC read-only public demo',anchor='#queued-count'); p.locator('button[onclick="openSettings()"]').first.click(); expect(p.locator('#settings-drawer')).to_be_visible(); expect(p.locator('#business-shifts-list')).to_contain_text('開始'); save(p,'legacy-weekly-settings','legacy PC read-only public demo',anchor='#business-shifts-list'); expect(p.locator('#special-target-date')).to_be_visible(); save(p,'legacy-special-settings','legacy PC read-only public demo',anchor='#special-target-date')
+                check('legacy-priority-customer-settings',legacy)
+              finally: c.close()
+              b.close()
+          finally:
+              server.shutdown()
+              (OUT/'screen-manifest.json').write_text(json.dumps(screens,ensure_ascii=False,indent=2))
+              (OUT/'network-audit.json').write_text(json.dumps({'requests':requests,'blocked':blocked,'expected_external_blocked':expected_external,'staged_cdn':staged,'staged_tailwind_sha256':hashlib.sha256(TAILWIND).hexdigest(),'page_errors':errors,'local_http_errors':http_errors,'external_actual_requests':0,'network_condition':'loopback only verified by shell; no default routes; no proxy variables','mock':'existing fixed source fetch interceptor for embed_demo; local API never forwarded'},ensure_ascii=False,indent=2))
+              (OUT/'qa.json').write_text(json.dumps({'source_sha':SHA,'tests':tests,'screens':len(screens),'blocked_unexpected':len(blocked),'expected_external_blocked':len(expected_external),'page_errors':errors,'local_http_errors':http_errors,'limitations':['Only local fixed SHA source, mock data. Customer changes in memory, owner R2 local storage. No role sync.','iPad and legacy PC display/LINE draft only; no write, reset, actual send.','Staged Tailwind; external fonts and unused LIFF script blocked.','No production authentication/API/DB/LINE or current public URL check.','Proposal HTML/PDF QA separate.']},ensure_ascii=False,indent=2))
+          assert len(tests)==32, (len(tests),'incomplete QA')
+          assert all(t['result']=='PASS' for t in tests) and not blocked and not errors and not http_errors and len(screens)>=50,'QA incomplete; inspect artifacts'
+          PY_CAPTURE
+          python -m py_compile "$RUNNER_TEMP/central-izakaya-capture.py"
+      - name: Isolated browser capture with fail-closed network
+        shell: bash
+        run: |
+          set -euo pipefail
+          PYTHON="$(command -v python)"
+          CAPTURE_SOURCE="$GITHUB_WORKSPACE/source"
+          CAPTURE_OUT="$RUNNER_TEMP/central-izakaya-evidence"
+          # Do not run any product code outside the isolated namespace.
+          sudo unshare --net -- bash -c '
+            set -euo pipefail
+            ip link set lo up
+            test "$(ip -o link show | wc -l)" -eq 1
+            test -z "$(ip -4 route show default)"
+            test -z "$(ip -6 route show default)"
+            printf "loopback only; IPv4/IPv6 default routes absent\n" > "$3/namespace.txt"
+            exec runuser -u "$1" -- env -i HOME="$6" PATH="$7" LANG=C.UTF-8 TZ=Asia/Tokyo CAPTURE_SOURCE="$2" CAPTURE_OUT="$3" CAPTURE_TAILWIND="$8" PLAYWRIGHT_BROWSERS_PATH="$9" "$4" "$5"
+          ' isolated "$USER" "$CAPTURE_SOURCE" "$CAPTURE_OUT" "$PYTHON" "$RUNNER_TEMP/central-izakaya-capture.py" "$RUNNER_TEMP/central-izakaya-home" "$PATH" "$RUNNER_TEMP/central-izakaya-tailwind.js" "$RUNNER_TEMP/central-izakaya-browsers"
+      - name: Upload evidence only
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: CENTRAL-IZAKAYA-ISOLATED-CAPTURE
+          path: ${{ runner.temp }}/central-izakaya-evidence/
+          if-no-files-found: error
+          retention-days: 7
