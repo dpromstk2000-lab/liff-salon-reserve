@@ -31,8 +31,12 @@ jobs:
           set -euo pipefail
           test "$(git -C source rev-parse HEAD)" = "f328052dd8bad85cfe154861c34fc940cb998868"
           for f in izakaya-owner-demo-r2.html index.html owner-ipad.html admin.html izakaya-public-demo-r1.js; do test -f "source/$f"; done
-          python -m pip install playwright==1.55.0
-          PLAYWRIGHT_BROWSERS_PATH="$RUNNER_TEMP/central-izakaya-browsers" python -m playwright install --with-deps chromium
+          # Dedicated venv is independent of HOME/user site-packages after env -i.
+          python -m venv "$RUNNER_TEMP/central-izakaya-venv"
+          PYTHON="$RUNNER_TEMP/central-izakaya-venv/bin/python"
+          "$PYTHON" -m pip install playwright==1.55.0
+          "$PYTHON" -c 'import sys, playwright.sync_api; print("Capture Python:", sys.executable); print("Playwright:", playwright.sync_api.__file__)'
+          PLAYWRIGHT_BROWSERS_PATH="$RUNNER_TEMP/central-izakaya-browsers" "$PYTHON" -m playwright install --with-deps chromium
           sudo apt-get update -qq
           sudo apt-get install -y fonts-noto-cjk iproute2 util-linux
           # Same staged dependency as existing R13C public QA. No product code is executed here.
@@ -204,12 +208,13 @@ jobs:
           assert len(tests)==32, (len(tests),'incomplete QA')
           assert all(t['result']=='PASS' for t in tests) and not blocked and not errors and not http_errors and len(screens)>=50,'QA incomplete; inspect artifacts'
           PY_CAPTURE
-          python -m py_compile "$RUNNER_TEMP/central-izakaya-capture.py"
+          "$RUNNER_TEMP/central-izakaya-venv/bin/python" -m py_compile "$RUNNER_TEMP/central-izakaya-capture.py"
       - name: Isolated browser capture with fail-closed network
         shell: bash
         run: |
           set -euo pipefail
-          PYTHON="$(command -v python)"
+          PYTHON="$RUNNER_TEMP/central-izakaya-venv/bin/python"
+          test -x "$PYTHON"
           CAPTURE_SOURCE="$GITHUB_WORKSPACE/source"
           CAPTURE_OUT="$RUNNER_TEMP/central-izakaya-evidence"
           # Do not run any product code outside the isolated namespace.
@@ -220,6 +225,8 @@ jobs:
             test -z "$(ip -4 route show default)"
             test -z "$(ip -6 route show default)"
             printf "loopback only; IPv4/IPv6 default routes absent\n" > "$3/namespace.txt"
+            # Confirm the same interpreter can import Playwright under the actual isolated HOME.
+            runuser -u "$1" -- env -i HOME="$6" PATH="$7" LANG=C.UTF-8 TZ=Asia/Tokyo PLAYWRIGHT_BROWSERS_PATH="$9" "$4" -c "import sys, playwright.sync_api; from importlib.metadata import version; assert version(\"playwright\")==\"1.55.0\"; print(sys.executable, playwright.sync_api.__file__)" > "$3/python-isolated.txt"
             exec runuser -u "$1" -- env -i HOME="$6" PATH="$7" LANG=C.UTF-8 TZ=Asia/Tokyo CAPTURE_SOURCE="$2" CAPTURE_OUT="$3" CAPTURE_TAILWIND="$8" PLAYWRIGHT_BROWSERS_PATH="$9" "$4" "$5"
           ' isolated "$USER" "$CAPTURE_SOURCE" "$CAPTURE_OUT" "$PYTHON" "$RUNNER_TEMP/central-izakaya-capture.py" "$RUNNER_TEMP/central-izakaya-home" "$PATH" "$RUNNER_TEMP/central-izakaya-tailwind.js" "$RUNNER_TEMP/central-izakaya-browsers"
       - name: Upload evidence only
