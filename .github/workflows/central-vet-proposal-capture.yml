@@ -1,0 +1,203 @@
+name: CENTRAL VET isolated proposal capture
+on:
+  push:
+    branches:
+      - central-capture-salon-20261217
+    paths:
+      - .github/workflows/central-vet-proposal-capture.yml
+permissions:
+  contents: read
+concurrency:
+  group: central-vet-capture
+  cancel-in-progress: false
+jobs:
+  capture:
+    if: github.repository == 'dpromstk2000-lab/liff-salon-reserve' && github.ref == 'refs/heads/central-capture-salon-20261217'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Checkout fixed source only
+        uses: actions/checkout@v4
+        with:
+          repository: dpromstk2000-lab/DPRO-VET-QR
+          ref: 0283e2f9ae8f47143a3640152a6df4f2eaa5a771
+          path: source
+          persist-credentials: false
+      - name: Verify SHA and prepare browser dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git -C source rev-parse HEAD)" = "0283e2f9ae8f47143a3640152a6df4f2eaa5a771"
+          test -f source/owner-demo.html
+          python -m pip install playwright==1.55.0
+          python -m playwright install --with-deps chromium
+          sudo apt-get update -qq
+          sudo apt-get install -y fonts-noto-cjk iproute2 util-linux
+      - name: Stage isolated capture script
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/central-vet-evidence"
+          cat > "$RUNNER_TEMP/central-vet-capture.py" <<'PY_CAPTURE'
+          import datetime as dt, functools, hashlib, http.server, json, os, pathlib, re, threading, traceback
+          from playwright.sync_api import sync_playwright, expect
+          SOURCE=pathlib.Path(os.environ['CAPTURE_SOURCE']).resolve()
+          OUT=pathlib.Path(os.environ['CAPTURE_OUT']).resolve()
+          OUT.mkdir(parents=True,exist_ok=True)
+          SHA='0283e2f9ae8f47143a3640152a6df4f2eaa5a771'
+          class StaticOnly(http.server.SimpleHTTPRequestHandler):
+              def do_GET(self):
+                  if '/.git' in self.path or '/.github' in self.path:
+                      self.send_error(403); return
+                  super().do_GET()
+          server=http.server.ThreadingHTTPServer(('127.0.0.1',0),functools.partial(StaticOnly,directory=str(SOURCE)))
+          threading.Thread(target=server.serve_forever,daemon=True).start()
+          BASE=f'http://127.0.0.1:{server.server_port}/'
+          screens=[]; requests=[]; blocked=[]; errors=[]; tests=[]; observations={}
+          LIMITS=['Fixed-source independent owner DEMO only; not actual public deployment or API authentication', 'No real QR camera/reader, guardian LINE card, questionnaire or separate doctor/staff login in this independent DEMO; source/previous evidence remains separate', 'No real data, notifications, database or external connection', 'Actual proposal full-layout print is not tested in this runner; R2 exact button handler fragment only', 'R13C entry count and print findings are recorded, not fixed in product']
+          def audit(route):
+              r=route.request; record={'method':r.method,'url':r.url}; requests.append(record)
+              if r.method in ('GET','HEAD') and r.url.startswith(BASE) and '/.git' not in r.url:
+                  route.continue_()
+              else:
+                  blocked.append(record); route.abort()
+          def check(name,fn,required=True):
+              try:
+                  fn(); tests.append({'name':name,'result':'PASS','required':required})
+              except Exception as e:
+                  tests.append({'name':name,'result':'FAIL','required':required,'error':repr(e)})
+                  traceback.print_exc()
+                  if required: raise
+              if blocked or errors: raise RuntimeError('Network or page error: fail closed')
+          def save(p,name,role='owner independent DEMO',anchor=None):
+              if blocked or errors: raise RuntimeError('Capture stopped due to safety audit')
+              if anchor: p.locator(anchor).scroll_into_view_if_needed()
+              p.evaluate('() => document.fonts.ready.then(()=>true)')
+              f=OUT/(name+'.png'); p.screenshot(path=str(f),animations='disabled')
+              w,h=__import__('struct').unpack('>II',f.read_bytes()[16:24]); overflow=p.evaluate('Math.max(0,document.documentElement.scrollWidth-innerWidth)'); screens.append({'image_width':w,'image_height':h,'horizontal_overflow_px':overflow,'file':f.name,'sha256':hashlib.sha256(f.read_bytes()).hexdigest(),'source_sha':SHA,'role':role,'route':p.url,'viewport':p.viewport_size,'utc':dt.datetime.now(dt.timezone.utc).isoformat(),'mode':'fixed original source; loopback only; fictional data; no external API'})
+          def nav(p,k):
+              p.locator(f'.vet-nav [data-view="{k}"]').click()
+              expect(p.locator(f'[data-panel="{k}"]')).to_be_visible()
+          def login(p):
+              p.goto(BASE+'owner-demo.html',wait_until='domcontentloaded')
+              p.locator('#demoPin').fill('1234'); p.locator('#demoForm button[type=submit]').click()
+              expect(p.locator('#demoApp')).to_be_visible(); expect(p.locator('#vetKpis')).to_contain_text('本日共通受付')
+              expect(p.locator('#heroTotal')).to_have_text('6')
+          def view_capture(p,k,tag,selector,word,role='owner independent DEMO'):
+              nav(p,k); expect(p.locator(selector)).to_be_visible(); expect(p.locator(selector)).to_contain_text(word)
+              save(p,k+'-'+tag,role,selector)
+          def calendar_mode(p,k,tag):
+              nav(p,'calendar'); p.locator(f'[data-cal-mode="{k}"]').click()
+              expect(p.locator(f'[data-cal-mode="{k}"]')).to_have_attribute('aria-pressed','true')
+              if k=='closed': expect(p.locator('#calClosedGrid')).to_contain_text('通常診療')
+              else: expect(p.locator('#calDetail')).to_contain_text('件')
+              save(p,'calendar-'+k+'-'+tag,anchor='#calClosedGrid' if k=='closed' else '#calModes')
+          def support(p,tag):
+              nav(p,'dashboard'); expect(p.locator('#vr-support')).to_have_count(1)
+              observations['dashboard_duplicate_count']=p.locator('#vr-dashboard').count()
+              p.locator('#vr-support').click(); expect(p.locator('#vr-dialog')).to_be_visible()
+              expect(p.locator('#vr-dialog [data-vr-kind]')).to_have_count(3)
+              for k in ('blue','yellow'): expect(p.locator(f'#vr-dialog [data-vr-kind="{k}"]')).to_have_attribute('target','_blank')
+              save(p,'support-'+tag)
+              p.locator('#vr-dialog [data-vr-kind="green"]').click(); expect(p.locator('#vr-tour')).to_be_visible()
+              expect(p.locator('#vr-tour')).to_contain_text('1 / 13'); save(p,'tutorial-'+tag)
+              p.locator('#vr-tour').get_by_role('button',name='閉じる',exact=True).click(); expect(p.locator('#vr-tour')).not_to_be_visible()
+          def cycle(p):
+              nav(p,'board'); p.locator('#sourceFilter').select_option('line'); expect(p.locator('#unifiedList')).to_contain_text('DEMO ポチ')
+              expect(p.locator('#unifiedList')).not_to_contain_text('DEMO ミケ'); p.locator('#typeFilter').select_option('appointment')
+              expect(p.locator('#unifiedList')).to_contain_text('DEMO モモ'); expect(p.locator('#unifiedList')).not_to_contain_text('DEMO ポチ')
+              save(p,'board-filtered','owner DEMO reception list', '#unifiedList'); p.locator('#resetFilter').click()
+              nav(p,'patients'); p.locator('#vetSearch').fill('ポチ'); expect(p.locator('#vetPatients')).to_contain_text('DEMO ポチ'); expect(p.locator('#vetPatients')).not_to_contain_text('DEMO ミケ'); save(p,'patient-search','owner DEMO search only','#vetPatients'); p.locator('#vetSearch').fill('')
+              nav(p,'appointments'); p.locator('[data-appt-time="a1"]').fill('10:00'); p.locator('[data-appt-save="a1"]').click()
+              expect(p.locator('#vetApptMsg')).to_contain_text('架空予約を更新'); expect(p.locator('[data-appt-time="a1"]')).to_have_value('10:00'); save(p,'appointment-changed',anchor='#vetAppointments')
+              nav(p,'calendar'); p.locator('[data-cal-mode="day"]').click(); p.locator('#calToday').click(); p.locator('#calDoctor').select_option(label='DEMO 山田')
+              expect(p.locator('#calDetail')).to_contain_text('10:00'); expect(p.locator('#calDetail')).to_contain_text('DEMO ソラ'); expect(p.locator('#calDetail')).not_to_contain_text('DEMO モモ'); save(p,'calendar-reflected',anchor='#calDetail')
+              p.locator('#calOpenAppt').click(); expect(p.locator('[data-panel="appointments"]')).to_be_visible(); p.locator('[data-appt-cancel="a1"]').click()
+              expect(p.locator('.vet-appt').filter(has_text='DEMO ソラ')).to_contain_text('取消済み'); save(p,'appointment-cancelled',anchor='#vetAppointments')
+              nav(p,'calendar'); p.locator('#calStatus').select_option('cancelled'); expect(p.locator('#calDetail')).to_contain_text('DEMO ソラ'); expect(p.locator('#calDetail')).to_contain_text('キャンセル'); save(p,'calendar-cancelled',anchor='#calDetail')
+              p.locator('#calDoctor').select_option(''); p.locator('#calStatus').select_option('')
+              nav(p,'workflow');
+              for state in ('院内受付済み','診察中','会計待ち','完了'):
+                  p.locator('[data-flow-next="q1"]').click(); expect(p.locator('#vetFlowMsg')).to_contain_text('架空データを更新')
+                  stage=p.locator('.vet-stage').filter(has=p.locator('h3').filter(has_text=re.compile('^'+state+'（')))
+                  expect(stage).to_contain_text('DEMO ポチ'); save(p,'flow-'+{'院内受付済み':'checked-in','診察中':'examining','会計待ち':'accounting','完了':'completed'}[state],'owner DEMO workflow simulation', '#vetStages')
+              nav(p,'board'); expect(p.locator('#unifiedList')).not_to_contain_text('DEMO ポチ'); expect(p.locator('#heroTotal')).to_have_text('4')
+              nav(p,'settings'); p.locator('#vetClinic').fill('架空撮影QA動物病院'); p.locator('#vetReception').select_option(label='受付停止'); p.locator('#vetNotice').fill('架空QAお知らせ'); p.locator('#vetSettings button[type=submit]').click(); expect(p.locator('#vetSettingsMsg')).to_contain_text('架空設定を保存')
+              nav(p,'line'); expect(p.locator('#vetPreview .vet-tile')).to_have_count(2)
+              for item in p.locator('#vetPreview .vet-tile').all(): expect(item).to_contain_text('架空撮影QA動物病院'); expect(item).to_contain_text('受付停止')
+              save(p,'hp-line-reflected',anchor='#vetPreview')
+              nav(p,'settings'); d=p.locator('#vetSpecialDate').get_attribute('min'); p.locator('#vetSpecialDate').fill(d); p.locator('#vetSpecialType').select_option(label='終日臨時休診'); p.locator('#vetSpecialTitle').fill('架空QA休診'); p.locator('#vetSpecial button[type=submit]').click(); expect(p.locator('#vetSpecialMsg')).to_contain_text('架空休診設定を保存'); expect(p.locator('#vetSpecialList')).to_contain_text('架空QA休診'); save(p,'special-closure-saved',anchor='#vetSpecialList')
+              p.locator('#vetOpenClosed').click(); expect(p.locator('#calClosedGrid')).to_contain_text('終日臨時休診'); save(p,'special-closure-reflected',anchor='#calClosedGrid')
+              nav(p,'settings'); p.locator('[data-special-delete]').click(); expect(p.locator('#vetSpecialMsg')).to_contain_text('取消'); expect(p.locator('#vetSpecialList')).not_to_contain_text('架空QA休診')
+              p.reload(); login(p); nav(p,'appointments'); expect(p.locator('[data-appt-time="a1"]')).to_have_value('09:30'); nav(p,'settings'); expect(p.locator('#vetClinic')).to_have_value('DPRO DEMO 動物病院'); expect(p.locator('#vetSpecialList')).not_to_contain_text('架空QA休診')
+              nav(p,'workflow'); expect(p.locator('[data-flow-next="q1"]')).to_be_visible(); nav(p,'dashboard'); save(p,'reload-initial-state')
+          def print_check(context,p):
+              nav(p,'dashboard'); p.locator('#vr-support').click()
+              with context.expect_page() as g: p.locator('#vr-dialog [data-vr-kind="blue"]').click()
+              guide=g.value; guide.wait_for_load_state('domcontentloaded'); expect(guide.locator('body')).to_contain_text('操作'); assert 'vet-support-guide.html' in guide.url; save(guide,'role-guide','owner operation guide'); guide.close()
+              with context.expect_page() as ev: p.locator('#vr-dialog [data-vr-kind="yellow"]').click()
+              q=ev.value; q.wait_for_load_state('domcontentloaded'); expect(q.locator('#vet-paper')).to_be_visible(); save(q,'print-manual','owner manual','#vet-paper')
+              expect(q.locator('#vet-print')).to_be_visible(); q.locator('#vet-print').click()
+              n=q.evaluate('window.__qaPrintCalls'); observations['support_manual_print_calls']=n; assert n==1, f'manual print calls: {n}'
+              q.close(); p.locator('#vr-dialog .vr-close').click()
+          def fragment_print(b):
+              # Exact R2 button markup only; does not claim full proposal DOM or physical dialog verification.
+              q=b.new_page(); q.set_content('<!doctype html><html lang="ja"><body>'+BUTTON+'</body></html>')
+              q.evaluate('window.__qaPrintCalls=0;window.print=()=>{window.__qaPrintCalls++}')
+              q.locator('button').click(); n=q.evaluate('window.__qaPrintCalls'); observations['r2_exact_button_fragment_print_calls']=n; q.close(); assert n==1, f'R2 handler print calls: {n}'
+          BUTTON='<button onclick="if(this.dataset.printing)return;this.dataset.printing=1;try{window.print()}finally{setTimeout(()=&gt;delete this.dataset.printing,800)}">A4印刷／PDF保存</button>'
+          try:
+              with sync_playwright() as pw:
+                  b=pw.chromium.launch(headless=True,args=['--no-sandbox'])
+                  for width,height in [(1440,1000),(1024,900),(768,1024),(390,844),(320,740)]:
+                      c=b.new_context(viewport={'width':width,'height':height},device_scale_factor=1,locale='ja-JP',timezone_id='Asia/Tokyo',service_workers='block')
+                      c.route('**/*',audit); c.add_init_script('window.__qaPrintCalls=0;window.print=()=>{window.__qaPrintCalls++};')
+                      c.on('page',lambda pg:pg.on('pageerror',lambda e:errors.append(str(e))))
+                      p=c.new_page(); p.set_default_timeout(8000); tag=str(width)
+                      check('login-'+tag,lambda:login(p)); save(p,'dashboard-'+tag,anchor='#vetOverview')
+                      for k,sel,word,role in [('board','#unifiedList','DEMO ポチ','owner DEMO unified reception'),('appointments','#vetAppointments','DEMO ソラ','owner DEMO appointment list'),('patients','#vetPatients','DEMO ポチ','owner DEMO guardian/pet search'),('workflow','#vetStages','会計待ち','owner DEMO clinical workflow simulation'),('settings','[data-panel="settings"]','病院共通設定','owner DEMO clinic settings'),('line','#vetPreview','ホームページ','owner DEMO HP/LINE preview'),('modules','[data-panel="modules"]','本番認証後','owner DEMO module scope')]:
+                          check(k+'-'+tag,lambda:view_capture(p,k,tag,sel,word,role))
+                      for m in ('week','day','month','closed') if width==1440 else ('week',): check('calendar-'+m+'-'+tag,lambda:calendar_mode(p,m,tag))
+                      check('support-'+tag,lambda:support(p,tag))
+                      check('horizontal-overflow-'+tag,lambda:(_ for _ in ()).throw(AssertionError('horizontal overflow')) if any(x['horizontal_overflow_px']>2 for x in screens if x['viewport']['width']==width) else None,required=False)
+                      if width==1440: desktop=(c,p)
+                      else: c.close()
+                  c,p=desktop
+                  check('local-operations-reflection-reload',lambda:cycle(p))
+                  check('support-manual-single-print',lambda:print_check(c,p),required=False)
+                  c.close()
+                  check('R2-exact-print-button-fragment',lambda:fragment_print(b),required=False)
+                  b.close()
+          finally:
+              server.shutdown()
+              (OUT/'screen-manifest.json').write_text(json.dumps(screens,ensure_ascii=False,indent=2))
+              (OUT/'network-audit.json').write_text(json.dumps({'requests':requests,'blocked':blocked,'page_errors':errors,'network_namespace':'loopback only; no default routes'},ensure_ascii=False,indent=2))
+              (OUT/'qa.json').write_text(json.dumps({'source_sha':SHA,'tests':tests,'screens':len(screens),'blocked':len(blocked),'page_errors':errors,'observations':observations,'limitations':LIMITS},ensure_ascii=False,indent=2))
+          if blocked or errors or any(t['result']!='PASS' for t in tests) or len(tests)!=61 or len(screens)!=74:
+              raise SystemExit('Capture incomplete, QA failure or safety audit failed; review evidence')
+          PY_CAPTURE
+          python -m py_compile "$RUNNER_TEMP/central-vet-capture.py"
+      - name: Capture in network namespace, fail closed
+        shell: bash
+        run: |
+          set -euo pipefail
+          PYTHON="$(command -v python)"
+          CAPTURE_SOURCE="$GITHUB_WORKSPACE/source"
+          CAPTURE_OUT="$RUNNER_TEMP/central-vet-evidence"
+          # Only loopback exists in this namespace. No routes to production.
+          sudo unshare --net -- bash -c '
+            set -euo pipefail
+            ip link set lo up
+            test "$(ip -o link show | wc -l)" -eq 1
+            test -z "$(ip route show default)"
+            test -z "$(ip -6 route show default)"
+            exec runuser -u "$1" -- env -i HOME="/home/$1" PATH="/usr/local/bin:/usr/bin:/bin" LANG=C.UTF-8 CAPTURE_SOURCE="$2" CAPTURE_OUT="$3" "$4" "$5"
+          ' isolated "$USER" "$CAPTURE_SOURCE" "$CAPTURE_OUT" "$PYTHON" "$RUNNER_TEMP/central-vet-capture.py"
+      - name: Upload evidence only
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: CENTRAL-VET-ISOLATED-CAPTURE
+          path: ${{ runner.temp }}/central-vet-evidence/
+          if-no-files-found: error
+          retention-days: 7
