@@ -185,7 +185,7 @@ jobs:
           def member(browser,width,height):
               c,page=new_page(browser,width,height)
               try:
-                  page.goto(origin+'/public-demo/member.html?demo=1',wait_until='domcontentloaded'); page.locator('#lookupPhone').fill('09000000000'); page.locator('#lookupButton').click(); expect(page.locator('#memberName')).to_have_text('架空サンプル 花子',timeout=10000)
+                  page.goto(origin+'/public-demo/member.html?demo=1',wait_until='domcontentloaded'); expect(page.locator('#memberArea')).to_be_visible(timeout=10000); expect(page.locator('#memberName')).to_have_text('架空サンプル 花子',timeout=10000); expect(page.locator('#lookupSection')).to_be_hidden(); expect(page.locator('#memberNo')).to_have_text('QA-HAIR-001')
                   capture(page,f'member-{width}','member','#memberArea','架空サンプル 花子')
                   expect(page.locator('#albumGrid')).to_contain_text('本人確認済み')
                   capture(page,f'member-album-locked-{width}','member','#albumGrid','本人確認済み')
@@ -210,7 +210,7 @@ jobs:
               (OUT/'network-audit.json').write_text(json.dumps({'requests':report['communication'],'blocked':blocked,'page_errors':report['page_errors'],'unexpected_write_attempts':report['unexpected_write_attempts'],'network_namespace':'loopback only; no IPv4 or IPv6 default route'},ensure_ascii=False,indent=2),encoding='utf-8')
               (OUT/'qa.json').write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding='utf-8')
               print(json.dumps({'screens':len(report['screens']),'failed':len(report['failures']),'blocked':len(blocked),'page_errors':len(report['page_errors'])}),flush=True)
-          if report['failures'] or blocked or report['page_errors'] or report['unexpected_write_attempts'] or len(report['screens'])<20:
+          if report['failures'] or blocked or report['page_errors'] or report['unexpected_write_attempts'] or len(report['screens'])<26:
               raise SystemExit('Incomplete QA; inspect artifact; do not mark final pass')
           PY_CAPTURE
           python -m py_compile "$RUNNER_TEMP/central-hair-capture.py"
