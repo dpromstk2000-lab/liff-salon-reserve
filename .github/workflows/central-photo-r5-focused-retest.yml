@@ -1,0 +1,215 @@
+name: CENTRAL PHOTO R5 focused isolated retest
+on:
+  push:
+    branches:
+      - central-capture-salon-20261217
+    paths:
+      - .github/workflows/central-photo-r5-focused-retest.yml
+permissions:
+  contents: read
+concurrency:
+  group: central-photo-r5-focused
+  cancel-in-progress: false
+jobs:
+  capture:
+    if: github.repository == 'dpromstk2000-lab/liff-salon-reserve' && github.ref == 'refs/heads/central-capture-salon-20261217'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - name: Checkout PHOTO fixed source only
+        uses: actions/checkout@v4
+        with:
+          repository: dpromstk2000-lab/dpro-photo-studio-line
+          ref: 8884895a1fbcbd6b4e70bdb93e5f94a2baa807a4
+          path: source
+          persist-credentials: false
+          fetch-depth: 1
+      - name: Verify SHA and prepare browser dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git -C source rev-parse HEAD)" = "8884895a1fbcbd6b4e70bdb93e5f94a2baa807a4"
+          test -f source/owner-demo.html
+          test -f source/owner-demo-lite.html
+          python -m pip install playwright==1.64.0
+          python -m playwright install --with-deps chromium
+          sudo apt-get update -qq
+          sudo apt-get install -y fonts-noto-cjk iproute2 util-linux
+      - name: Stage isolated capture script
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/central-photo-r5-evidence"
+          cat > "$RUNNER_TEMP/central-photo-r5.py" <<'PY_CAPTURE'
+          import datetime as dt
+          import functools, hashlib, http.server, json, os, pathlib, re, threading, traceback
+          from playwright.sync_api import sync_playwright, expect
+
+          SOURCE=pathlib.Path(os.environ['CAPTURE_SOURCE']).resolve()
+          OUT=pathlib.Path(os.environ['CAPTURE_OUT']).resolve()
+          OUT.mkdir(parents=True,exist_ok=True)
+          SHA='8884895a1fbcbd6b4e70bdb93e5f94a2baa807a4'
+          server=http.server.ThreadingHTTPServer(('127.0.0.1',0),functools.partial(http.server.SimpleHTTPRequestHandler,directory=str(SOURCE)))
+          threading.Thread(target=server.serve_forever,daemon=True).start()
+          BASE=f'http://127.0.0.1:{server.server_port}/'
+          screens=[]; requests=[]; blocked=[]; errors=[]; tests=[]; layout=[]; consoles=[]; active=""
+
+          def audit(route):
+              r=route.request
+              item={'test':active,'method':r.method,'url':r.url}
+              requests.append(item)
+              if r.method in ('GET','HEAD') and r.url.startswith(BASE):
+                  route.continue_()
+              else:
+                  blocked.append(item); route.abort()
+
+          def ws_audit(ws):
+              blocked.append({'test':active,'method':'WEBSOCKET','url':ws.url}); ws.close()
+
+          def save(p,name,role,scope,anchor=None):
+              if anchor:
+                  loc=scope.locator(anchor).first
+                  expect(loc).to_be_visible(); loc.scroll_into_view_if_needed()
+              p.evaluate('() => document.fonts.ready.then(()=>true)')
+              p.wait_for_timeout(200)
+              f=OUT/(name+'.png')
+              p.screenshot(path=str(f),animations='disabled')
+              screens.append({'file':f.name,'sha256':hashlib.sha256(f.read_bytes()).hexdigest(), 'source_sha':SHA,
+                 'role':role,'route':p.url,'viewport':p.viewport_size,'utc':dt.datetime.now(dt.timezone.utc).isoformat(),
+                 'mode':'fixed source; independent fictional DEMO; loopback network namespace; no external API', 'anchor':anchor,'test':active})
+
+          def check(name,fn):
+              global active
+              active=name; old_errors=len(errors); old_blocked=len(blocked)
+              try:
+                  fn()
+                  if len(errors)!=old_errors or len(blocked)!=old_blocked: raise RuntimeError('New page exception or blocked network request')
+                  tests.append({'name':name,'result':'PASS'})
+              except Exception as e:
+                  tests.append({'name':name,'result':'FAIL','error':str(e)[:3000]}); traceback.print_exc()
+              finally: active=''
+
+          def visible(scope,sel):
+              expect(scope.locator(sel).first).to_be_visible()
+
+          def text(scope,sel,word):
+              expect(scope.locator(sel).first).to_contain_text(word)
+
+          def full_login(p,v):
+              p.goto(BASE+'owner-demo.html?view='+v,wait_until='domcontentloaded')
+              f=p.frame_locator('#fullOwner')
+              visible(f,'#adminCodeInput'); f.locator('#adminCodeInput').fill('1234')
+              f.locator('#adminVerifyBtn').click(); visible(f,'#ownerApp')
+              target={'home':'dashboard','booking':'calendar','record':'reservations','plans':'settings','integrations':'settings'}.get(v,v)
+              visible(f,'#view-'+target+'.active')
+              expect(f.locator('#dashboardStats')).not_to_be_empty()
+              return f
+
+          def lite_login(p,v):
+              p.goto(BASE+'owner-demo.html?view='+v,wait_until='domcontentloaded')
+              p.wait_for_url('**/owner-demo-lite.html?view='+v)
+              if v in ('customer','member'):
+                  # Source auto-enters public roles on query parameter.
+                  if not p.locator('#app').is_visible():
+                      p.locator('[data-role='+v+']').click()
+              else:
+                  p.locator('#code').fill('1234'); p.locator('#login button[type=submit]').click()
+              visible(p,'#app'); expect(p.locator('#content')).not_to_be_empty()
+              return p
+
+          def lite_nav(p,v):
+              p.locator('#nav [data-view='+v+']').click()
+              expect(p.locator('#nav [data-view='+v+']')).to_have_attribute('aria-current','true')
+
+          def newpage(browser,w=1440,h=1000):
+              c=browser.new_context(viewport={'width':w,'height':h},device_scale_factor=1,locale='ja-JP',timezone_id='Asia/Tokyo',service_workers='block')
+              c.route('**/*',audit); c.route_web_socket('**/*',ws_audit)
+              p=c.new_page()
+              p.on('pageerror',lambda e: errors.append({'test':active,'message':str(e),'stack':getattr(e,'stack',None),'url':p.url,'utc':dt.datetime.now(dt.timezone.utc).isoformat()}))
+              p.on('console',lambda m: consoles.append({'test':active,'type':m.type,'text':m.text,'location':m.location,'utc':dt.datetime.now(dt.timezone.utc).isoformat()}))
+              p.set_default_timeout(10000); p.set_default_navigation_timeout(15000)
+              return c,p
+
+          def sw_probe(c,p):
+              url=BASE+'__central_r5_sw_probe.html'
+              p.route(url,lambda r:r.fulfill(status=200,content_type='text/html',body='<iframe sandbox="allow-scripts" srcdoc="<p>probe</p>"></iframe>'))
+              p.goto(url); expect(p.locator('iframe')).to_have_attribute('sandbox','allow-scripts')
+              expect(p.frame_locator('iframe').locator('p')).to_have_text('probe')
+              assert p.evaluate("""async()=>{const result=await navigator.serviceWorker.register('/__central_r5_never_register.js');return result===undefined}""")
+              assert not c.service_workers
+              assert not any('/__central_r5_never_register.js' in r.get('url','') for r in requests)
+              p.wait_for_timeout(400)
+
+          def plans(p):
+              f=full_login(p,'plans'); expect(p.locator('#fullOwner')).to_have_attribute('sandbox','allow-scripts allow-modals')
+              tab=f.locator('.settings-v2-nav-btn[data-settings-group=plans]'); tab.click(); expect(tab).to_have_class(re.compile('active'))
+              for sel in ['#ownerPlanResourceManagementPanel','#prV2PlanGrid','#prV2ResourceGrid']:
+                  visible(f,sel)
+              expect(f.locator('#prV2PlanGrid .pr-v2-card').first).to_be_visible()
+              expect(f.locator('#prV2ResourceGrid .pr-v2-card').first).to_be_visible()
+              expect(f.locator('#planCatalog')).not_to_be_visible()
+              save(p,'r5-plans-resources','管理PC / 独立模擬DEMO',f,'#ownerPlanResourceManagementPanel')
+
+          def delivery(p):
+              lite_login(p,'system'); lite_nav(p,'post')
+              p.locator('[data-action=selection][data-id="3"]').click(); text(p,'#status','セレクト状況を保存しました')
+              p.locator('[data-action=delivery][data-id="3"]').click(); text(p,'#status','納品状況を保存しました')
+              p.locator('[data-action=delivery][data-id="3"]').click(); text(p,'#status','納品状況を保存しました'); text(p,'#content','納品完了')
+              save(p,'r5-delivery-completed','管理者簡易DEMO',p,'#content .entry:has-text("納品完了")')
+
+          def reorder(p):
+              lite_login(p,'member'); text(p,'#heading','お客様マイページ')
+              expect(p.locator('#nav [data-view=tasks]')).to_have_count(0)
+              p.locator('[data-action=reorder][data-id="3"]').click(); text(p,'#status','再注文相談を登録しました')
+              save(p,'r5-member-reorder','会員簡易DEMO / 同一端末の模擬相談のみ',p,'#status')
+
+          def task(p):
+              lite_login(p,'system'); lite_nav(p,'tasks')
+              btn=p.locator('[data-action=task][data-id="1"]'); expect(btn).to_be_visible()
+              row=p.locator('#content .entry').filter(has_text='追加プリントの見積相談'); expect(row).to_have_count(1)
+              expect(row.locator('[data-action=task][data-id="1"]')).to_be_visible(); btn.click(); expect(row).to_contain_text('完了')
+              save(p,'r5-task-completed','管理者簡易DEMO / 既存架空task',p,'#content .entry:has-text("追加プリントの見積相談")')
+
+          try:
+              with sync_playwright() as pw:
+                  browser=pw.chromium.launch(headless=True,args=['--no-sandbox','--disable-background-networking'])
+                  for name,fn in [('E1-service-worker-sandbox-preflight',sw_probe),('P1-current-plans-resources',lambda c,p:plans(p)),('L1-selection-delivery',lambda c,p:delivery(p)),('L2-member-reorder',lambda c,p:reorder(p)),('L3-owner-task-complete',lambda c,p:task(p))]:
+                      c,p=newpage(browser,390 if name.startswith('L2') else 1440,844 if name.startswith('L2') else 1000)
+                      check(name,lambda:fn(c,p)); c.close()
+                      if name.startswith('E1') and tests[-1]['result']!='PASS': break
+                  browser.close()
+          finally:
+              server.shutdown()
+              failed={t['name'] for t in tests if t['result']!='PASS'}
+              for x in screens: x['capture_test_result']='FAIL/REVIEW' if x['test'] in failed else 'PASS'
+              (OUT/'screen-manifest.json').write_text(json.dumps(screens,ensure_ascii=False,indent=2))
+              (OUT/'network-audit.json').write_text(json.dumps({'requests':requests,'blocked':blocked,'page_errors':errors,'console':consoles,'namespace':'loopback only; IPv4/IPv6 default route absent'},ensure_ascii=False,indent=2))
+              (OUT/'qa.json').write_text(json.dumps({'source_sha':SHA,'playwright':'1.64.0','tests':tests,'screens':len(screens),'blocked':len(blocked),'page_errors':errors,'history':'R3 50/52, 81 page exceptions remain historical; do not replace with this subset','limitations':['Independent fictional DEMO only','No cross-role or cross-session sync claimed','No live API, real reservation or LINE','R3 screenshots retained; production auth/security HOLD unchanged']},ensure_ascii=False,indent=2))
+          if blocked or errors or len(tests)!=5 or any(t['result']!='PASS' for t in tests):
+              raise SystemExit('R5 focused retest incomplete; preserve original evidence and HOLD')
+          PY_CAPTURE
+          python -m py_compile "$RUNNER_TEMP/central-photo-r5.py"
+      - name: Capture in network namespace, fail closed
+        shell: bash
+        run: |
+          set -euo pipefail
+          PYTHON="$(command -v python)"
+          CAPTURE_SOURCE="$GITHUB_WORKSPACE/source"
+          CAPTURE_OUT="$RUNNER_TEMP/central-photo-r5-evidence"
+          CAPTURE_HOME="$HOME"
+          sudo unshare --net -- bash -c '
+            set -euo pipefail
+            ip link set lo up
+            test "$(ip -o link show | wc -l)" -eq 1
+            test -z "$(ip route show default)"
+            test -z "$(ip -6 route show default)"
+            exec runuser -u "$1" -- env -i HOME="$6" PATH=/usr/bin:/bin LANG=C.UTF-8 CAPTURE_SOURCE="$2" CAPTURE_OUT="$3" "$4" "$5"
+          ' isolated "$USER" "$CAPTURE_SOURCE" "$CAPTURE_OUT" "$PYTHON" "$RUNNER_TEMP/central-photo-r5.py" "$CAPTURE_HOME"
+      - name: Upload evidence only
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: CENTRAL-PHOTO-R5-FOCUSED-RETEST
+          path: ${{ runner.temp }}/central-photo-r5-evidence/
+          if-no-files-found: error
+          retention-days: 7

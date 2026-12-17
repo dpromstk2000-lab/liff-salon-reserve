@@ -1,0 +1,253 @@
+name: CENTRAL DENTAL R5 focused isolated retest
+on:
+  push:
+    branches:
+      - central-capture-salon-20261217
+    paths:
+      - .github/workflows/central-dental-r5-focused-retest.yml
+permissions:
+  contents: read
+concurrency:
+  group: central-dental-r5-focused
+  cancel-in-progress: false
+jobs:
+  capture:
+    if: github.repository == 'dpromstk2000-lab/liff-salon-reserve' && github.ref == 'refs/heads/central-capture-salon-20261217'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Checkout fixed source only
+        uses: actions/checkout@v4
+        with:
+          repository: dpromstk2000-lab/DEGITAL-QR
+          ref: b1eca3ab2104dbd31c0e8c8ef299a1db15862183
+          path: source
+          persist-credentials: false
+      - name: Verify SHA and prepare browser dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git -C source rev-parse HEAD)" = "b1eca3ab2104dbd31c0e8c8ef299a1db15862183"
+          test -f source/dental-r13c-demo.html
+          python -m pip install playwright==1.55.0 "qrcode[pil]==8.2" opencv-python-headless==4.12.0.88
+          python -m playwright install --with-deps chromium
+          sudo apt-get update -qq
+          sudo apt-get install -y fonts-noto-cjk iproute2 util-linux
+      - name: Stage isolated capture script
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/central-dental-r5-evidence"
+          cat > "$RUNNER_TEMP/central-dental-r5.py" <<'PY_CAPTURE'
+          import datetime, functools, hashlib, http.server, io, json, os, pathlib, re, threading, traceback, subprocess
+          import cv2, numpy as np
+          from urllib.parse import urlsplit, parse_qs
+          from playwright.sync_api import sync_playwright, expect
+          import qrcode
+
+          SOURCE=pathlib.Path(os.environ['CAPTURE_SOURCE']).resolve()
+          OUT=pathlib.Path(os.environ['CAPTURE_OUT']).resolve(); OUT.mkdir(parents=True,exist_ok=True)
+          SHA='b1eca3ab2104dbd31c0e8c8ef299a1db15862183'
+
+          def blob(data): return hashlib.sha1(b'blob '+str(len(data)).encode()+b'\0'+data).hexdigest()
+          def patch_candidate():
+              scan=SOURCE/'scan-pc.html'; doctor=SOURCE/'doctor.html'
+              raw=scan.read_bytes(); d=doctor.read_bytes()
+              assert blob(raw)=='0c426da8dbd4cf3da4077003e4cc9fe4adc33ec5', 'scan fixed blob mismatch'
+              assert blob(d)=='c2b5158f38616b988cf35dc02c59472b479d1611', 'doctor fixed blob mismatch'
+              assert raw.count(b'els.queueList.innerHTML = `')==1
+              scan.write_bytes(raw.replace(b'els.queueList.innerHTML = `',b'els.todayQueue.innerHTML = `',1))
+              helper='function readSessionAdminCode38b() {\n        try {\n          return (\n            sessionStorage.getItem("dproDentalAdminCode") ||\n            sessionStorage.getItem("dproDentalAdminToken") ||\n            sessionStorage.getItem("dpro_dental_qr_admin_code") ||\n            sessionStorage.getItem("dpro_dental_admin_code") ||\n            ""\n          ).trim();\n        } catch (error) {\n          return "";\n        }\n      }\n\n      function setSessionAdminCode38b(code) {\n        const value = String(code || "").trim();\n        try {\n          if (value) {\n            sessionStorage.setItem("dproDentalAdminCode", value);\n            sessionStorage.setItem("dproDentalAdminToken", value);\n            sessionStorage.setItem("dpro_dental_qr_admin_code", value);\n            sessionStorage.setItem("dpro_dental_admin_code", value);\n          } else {\n            sessionStorage.removeItem("dproDentalAdminCode");\n            sessionStorage.removeItem("dproDentalAdminToken");\n            sessionStorage.removeItem("dpro_dental_qr_admin_code");\n            sessionStorage.removeItem("dpro_dental_admin_code");\n          }\n          localStorage.removeItem("dpro_dental_admin_code");\n          localStorage.removeItem("dproDentalAdminCode");\n          localStorage.removeItem("dproDentalAdminToken");\n          localStorage.removeItem("dproDentalOwnerCode");\n          localStorage.removeItem("dpro_dental_qr_admin_code");\n        } catch (error) {\n          // ignore\n        }\n        return value;\n      }\n\n      function readLegacyAdminCodeOnce38b() {\n        let value = "";\n        try {\n          value = (\n            localStorage.getItem("dpro_dental_admin_code") ||\n            localStorage.getItem("dproDentalAdminCode") ||\n            localStorage.getItem("dproDentalAdminToken") ||\n            localStorage.getItem("dproDentalOwnerCode") ||\n            localStorage.getItem("dpro_dental_qr_admin_code") ||\n            ""\n          ).trim();\n        } catch (error) {\n          value = "";\n        }\n        if (value) setSessionAdminCode38b(value);\n        return value;\n      }'
+              # Restore the three missing historical helpers within the two existing lexical scopes, not global stubs.
+              a=b'function getAdminCode() {\n        if (CONFIG.utils && typeof CONFIG.utils.getAdminCode === "function") {'
+              b=b'function getAdminCode() {\n        return readSessionAdminCode38b() || readLegacyAdminCodeOnce38b();'
+              for marker in (a,b):
+                  assert d.count(marker)==1, 'doctor helper anchor mismatch'
+                  d=d.replace(marker,helper.encode()+b'\n\n      '+marker,1)
+              doctor.write_bytes(d)
+              diff=subprocess.run(['git','-C',str(SOURCE),'diff','--','scan-pc.html','doctor.html'],capture_output=True,check=True).stdout
+              (OUT/'ISOLATED_CANDIDATE_ONLY.patch').write_bytes(diff)
+              changed=subprocess.run(['git','-C',str(SOURCE),'diff','--name-only'],capture_output=True,text=True,check=True).stdout.splitlines()
+              assert sorted(changed)==['doctor.html','scan-pc.html']
+              (OUT/'candidate-manifest.json').write_text(json.dumps({'base_sha':SHA,'historical_helper_commit':'62502901c9af7c2deac4efb2dded376fdec5b692','candidate_only':True,'files':{x:hashlib.sha256((SOURCE/x).read_bytes()).hexdigest() for x in changed},'note':'Historical migration semantics are restored only for isolated candidate testing; latest security/auth policy and production approval required before any merge. No product repo push.'},indent=2))
+
+          patch_candidate()
+          class Static(http.server.SimpleHTTPRequestHandler):
+              def do_GET(self):
+                  if any(s.startswith('.') for s in urlsplit(self.path).path.split('/') if s):
+                      self.send_error(403); return
+                  super().do_GET()
+              def list_directory(self,path):
+                  self.send_error(403); return None
+          server=http.server.ThreadingHTTPServer(('127.0.0.1',0),functools.partial(Static,directory=str(SOURCE)))
+          threading.Thread(target=server.serve_forever,daemon=True).start()
+          BASE=f'http://127.0.0.1:{server.server_port}/'
+          DATE=datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=9))).date().isoformat()
+          TOMORROW=(datetime.date.fromisoformat(DATE)+datetime.timedelta(days=1)).isoformat()
+          clinic={'id':'qa-clinic','clinic_code':'qa-fictional','clinic_name':'DPRO歯科｜架空医院','phone':'00000000000','address':'架空住所','business_hours_note':'09:00〜18:00','closed_days_note':'日曜休診'}
+          family={'id':'qa-family','family_id':'qa-family','family_name':'架空家族','primary_guardian_name':'架空 保護者'}
+          cards=[dict(id='qa-parent',patient_id='qa-parent',family_id='qa-family',family_name='架空家族',display_label='保護者',display_order=1,relationship='mother',patient_kind='adult',member_no='QA-001',qr_token='qa-fictional-parent',patient_name='架空 保護者',patient_name_kana='カクウ ホゴシャ',phone='00000000000',status='active'),dict(id='qa-child',patient_id='qa-child',family_id='qa-family',family_name='架空家族',display_label='お子さん',display_order=2,relationship='child',patient_kind='child',member_no='QA-002',qr_token='qa-fictional-child',patient_name='架空 お子さん',patient_name_kana='カクウ オコサン',guardian_phone='00000000000',phone='00000000000',status='active')]
+          patient=cards[0]; patient2=cards[1]
+          settings={'reservation_enabled':True,'urgent_enabled':True,'urgent_acceptance_status':'accepting','checkin_enabled':True,'allow_same_day_reservation':True,'booking_open_days':90,'booking_min_hours':2,'cancellation_limit_hours':2,'max_parallel_reservations':2,'queue_public_enabled':True,'queue_show_people_ahead':True,'queue_show_estimated_wait':True,'average_minutes_per_patient':15,'slot_minutes':30,'urgent_daily_limit':8,'estimated_wait_minutes_per_patient':15}
+          staff=[{'id':'qa-staff','staff_code':'QA-S1','staff_name':'架空 担当A','role':'dentist','is_bookable':True,'public_display':True,'is_active':True,'sort_order':1}]
+          resources=[{'id':'qa-chair','resource_code':'QA-C1','resource_name':'診療台 A','resource_type':'chair','is_active':True,'sort_order':1}]
+          menus=[{'id':'qa-menu','menu_code':'QA-M1','menu_name':'定期検診','category':'checkup','duration_minutes':30,'public_description':'架空の検診メニュー','public_booking_enabled':True,'phone_booking_enabled':True,'first_visit_enabled':True,'returning_visit_enabled':True,'requires_dentist':True,'requires_chair':True,'is_active':True,'sort_order':1}]
+          hours=[{'day_of_week':i,'display_label':s,'is_closed':i==0,'open_time_1':'09:00','close_time_1':'12:00','open_time_2':'14:00','close_time_2':'18:00'} for i,s in enumerate('日月火水木金土')]
+          res={'id':'qa-r1','reservation_no':'QA-R001','appointment_date':TOMORROW,'start_time':'09:30','patient_name':patient['patient_name'],'status':'confirmed','menu_name':'定期検診','staff_name':staff[0]['staff_name'],'staff_id':'qa-staff','resource_id':'qa-chair','source':'web','phone':'00000000000'}
+          urgent={'id':'qa-u1','request_no':'QA-U001','patient_name':patient2['patient_name'],'symptom_category':'filling_lost','symptom_detail':'架空の症状例','pain_scale':2,'status':'pending'}
+          queue={'id':'qa-q1','queue_number':1,'patient_name':patient['patient_name'],'status':'waiting','member_no':'QA-001','source_type':'reservation'}
+          rows=[dict(x,visit_date=DATE,scheduled_time='09:30',scheduled_label='定期検診',reception_status='waiting',visit_status='waiting') for x in cards]
+          master=dict(clinic=clinic,settings=settings,staff=staff,resources=resources,menus=menus,hours=hours)
+          board=dict(clinic=clinic,date=DATE,counts={'reservations_total':1,'reservations_pending':0,'urgent_total':1,'urgent_pending':1,'queue_waiting':1,'in_treatment':0},reservations=[dict(res,appointment_date=DATE)],urgent_requests=[urgent],queue_entries=[queue])
+          fixtures={
+           '/api/member/card':dict(clinic=clinic,patient=patient,family={'account':family,'cards':cards}),
+           '/api/member/family-cards':dict(clinic=clinic,family=family,cards=cards),
+           '/api/member/line-link/status':dict(linked=False),
+           '/api/hybrid/public/settings':dict(clinic=clinic,settings=settings),
+           '/api/hybrid/public/menus':dict(menus=menus),'/api/hybrid/public/staff':dict(staff=staff),
+           '/api/hybrid/public/slots':dict(slots=[{'time':'09:00','remaining_capacity':1},{'time':'09:30','remaining_capacity':1},{'time':'10:00','remaining_capacity':1}]),
+           '/api/hybrid/reservations/lookup':dict(reservation=res),'/api/hybrid/urgent/lookup':dict(urgent_request=urgent),
+           '/api/hybrid/queue/lookup':dict(queue_entry=queue,public_status={'people_ahead':1,'estimated_wait_minutes':15}),
+           '/api/hybrid/owner/master-data':master,'/api/hybrid/owner/today':board,'/api/hybrid/owner/reservations':dict(reservations=[res]),
+           '/api/hybrid/owner/settings':dict(clinic=clinic,settings=settings),' /unused':{},
+           '/api/hybrid/owner/staff':dict(staff=staff),'/api/hybrid/owner/resources':dict(resources=resources),'/api/hybrid/owner/menus':dict(menus=menus),'/api/hybrid/owner/hours':dict(hours=hours),
+           '/api/hybrid/owner/patients/search':dict(patients=cards),
+           '/api/scan/today':dict(rows=rows),'/api/scan/lookup':dict(patient=patient,family_context={'family':family,'cards':cards}),
+           '/api/owner/settings':dict(clinic=clinic,settings=settings,regular_hours=hours,special_days=[]),
+           '/api/owner/today':dict(patients=cards,rows=rows,statuses=rows),'/api/owner/daily-statuses':dict(statuses=rows),
+           '/api/owner/patients/search':dict(patients=cards),'/api/owner/patients/detail':dict(patient=patient,visits=[],followups=[]),
+           '/api/owner/families/detail':dict(family=family,cards=cards),'/api/owner/followups':dict(followups=[]),
+           '/api/owner/appointment-options':dict(slots=[]),'/api/admin/patients':dict(patients=cards),'/api/admin/line-unlinked-patients':dict(patients=cards),
+           '/api/admin/operation-logs':dict(logs=[]),'/api/admin/patient-operation-logs':dict(logs=[]),'/api/health':dict(status='ok')}
+          fixtures.pop(' /unused')
+          (OUT/'get-fixtures.json').write_text(json.dumps(fixtures,ensure_ascii=False,indent=2))
+          # External requests never reach the network. Exact, known GET API routes get browser-local fictional data only.
+          api_hosts={'dpro-dental-qr-api.dpromstk2000.workers.dev','dpro-dental-hybrid-api.dpromstk2000.workers.dev'}
+          requests=[];blocked=[];unexpected=[];errors=[];screens=[];tests=[];active=''
+          def audit(route):
+              r=route.request; u=urlsplit(r.url); record={'test':active,'method':r.method,'host':u.netloc,'path':u.path}
+              if r.method in ('GET','HEAD') and r.url.startswith(BASE) and not u.path.startswith('/api/'):
+                  record['result']='local-static'; requests.append(record); route.continue_(); return
+              if r.method=='GET' and u.hostname in api_hosts and u.path in fixtures:
+                  protected=u.path.startswith(('/api/scan/','/api/owner/','/api/admin/','/api/hybrid/owner/'))
+                  headers=r.headers
+                  authorized=any(headers.get(k)=='qa-fictional-code' for k in ('x-admin-code','x-admin-token','x-dpro-admin-code')) or headers.get('authorization')=='Bearer qa-fictional-code'
+                  if protected and not authorized:
+                      record['result']='browser-local-fixture-403'; requests.append(record)
+                      route.fulfill(status=403,content_type='application/json',headers={'access-control-allow-origin':'*'},body=json.dumps({'ok':False,'message':'架空権限拒否'})); return
+                  record['result']='browser-local-fictional-GET'; requests.append(record)
+                  route.fulfill(status=200,content_type='application/json',headers={'access-control-allow-origin':'*'},body=json.dumps({'ok':True,**fixtures[u.path]},ensure_ascii=False)); return
+              if r.method=='GET' and u.scheme=='https' and u.netloc=='quickchart.io' and u.path=='/qr':
+                  args=parse_qs(u.query,keep_blank_values=True)
+                  allowed={f'https://dpromstk2000-lab.github.io/DEGITAL-QR/member.html?t=qa-fictional-{x}' for x in ('parent','child')}
+                  if set(args)=={'size','margin','text'} and args['size']==['230'] and args['margin']==['2'] and len(args['text'])==1 and args['text'][0] in allowed:
+                      value=args['text'][0]; buf=io.BytesIO(); qrcode.make(value).save(buf,format='PNG')
+                      record['result']='browser-local-QR-fixture'; record['fictional_payload']=value; requests.append(record)
+                      route.fulfill(status=200,content_type='image/png',body=buf.getvalue()); return
+              record['result']='blocked'; requests.append(record); blocked.append(record)
+              expected=(r.method=='GET' and ((u.hostname=='static.line-scdn.net' and u.path.endswith('/sdk.js')) or (u.hostname=='unpkg.com' and 'html5-qrcode' in u.path) or (u.hostname=='cdn.jsdelivr.net' and 'qrcode' in u.path)))
+              if not expected: unexpected.append(record)
+              route.abort()
+          def save(p,name,role,mode,anchor=None):
+              if anchor: p.locator(anchor).scroll_into_view_if_needed()
+              p.evaluate('() => document.fonts.ready.then(()=>true)')
+              f=OUT/(name+'.png'); p.screenshot(path=str(f),animations='disabled')
+              screens.append({'file':f.name,'sha256':hashlib.sha256(f.read_bytes()).hexdigest(),'source_sha':SHA,'candidate':True,'role':role,'route':p.url,'viewport':p.viewport_size,'utc':datetime.datetime.now(datetime.timezone.utc).isoformat(),'mode':mode,'test':active})
+          def check(name,fn):
+              global active
+              previous=active; active=name; before=len(errors); old_unexpected=len(unexpected)
+              try:
+                  fn()
+                  if len(errors)>before or len(unexpected)>old_unexpected: raise RuntimeError('Page exception or unexpected blocked request during capture')
+                  tests.append({'name':name,'result':'PASS'})
+              except Exception as e:
+                  tests.append({'name':name,'result':'FAIL','error':repr(e)}); traceback.print_exc()
+              finally:
+                  active=previous
+          def ctx(b,w,h):
+              c=b.new_context(viewport={'width':w,'height':h},device_scale_factor=1,locale='ja-JP',timezone_id='Asia/Tokyo',service_workers='block')
+              c.route('**/*',audit); c.route_web_socket('**/*',lambda ws:(unexpected.append({'method':'WEBSOCKET','url':ws.url}),ws.close())); p=c.new_page(); p.on('pageerror',lambda e:errors.append({'test':active,'error':str(e),'stack':getattr(e,'stack',None),'url':p.url})); p.set_default_timeout(5000)
+              return c,p
+          def go(p,path): p.goto(BASE+path,wait_until='domcontentloaded')
+          def visible(p,sel): expect(p.locator(sel)).to_be_visible()
+          def text(p,sel,s): expect(p.locator(sel)).to_contain_text(s)
+          READONLY='source-built independent read-only DEMO; no writes; original fictional data'
+          MOCK='fixed source; browser-local fictional GET responses; no write, LINE, camera or production auth test'
+          def read_qr(p,token):
+              img=p.locator('#qrImage'); expect(img).to_be_visible(); p.wait_for_function("""()=>{const i=document.querySelector('#qrImage');return i&&i.complete&&i.naturalWidth>0}""")
+              data=img.screenshot(); value,_,_=cv2.QRCodeDetector().detectAndDecode(cv2.imdecode(np.frombuffer(data,dtype=np.uint8),cv2.IMREAD_COLOR))
+              expected=f'https://dpromstk2000-lab.github.io/DEGITAL-QR/member.html?t=qa-fictional-{token}'
+              assert value==expected, 'Rendered QR payload mismatch or unreadable'
+              (OUT/f'qr-{token}.png').write_bytes(data)
+              (OUT/f'qr-{token}.txt').write_text(value)
+
+          def member(p):
+              go(p,'member.html?t=qa-fictional-parent'); text(p,'#patientName','架空 保護者'); read_qr(p,'parent'); save(p,'r5-member-parent','患者スマホ',MOCK+'; local generated QR response','#qrImage')
+              p.locator('#cardTabs [data-token="qa-fictional-child"]').click(); text(p,'#patientName','架空 お子さん'); read_qr(p,'child'); save(p,'r5-member-child','患者スマホ',MOCK+'; local generated QR response','#qrImage')
+
+          def scan_empty(p):
+              go(p,'scan-pc.html'); visible(p,'#readerInput'); visible(p,'#manualInput'); text(p,'#todayQueue','本日の受付予定がありません')
+              p.locator('#startScanButton').click(); text(p,'#scanMessage','QR読み取りライブラリを読み込めませんでした')
+              p.locator('#reloadDailyStatusButton').click(); text(p,'#dailyStatusReloadStatus','管理コード未設定')
+              save(p,'r5-scan-empty','受付PC / isolated candidate',MOCK,'#todayQueue')
+
+          def scan_rows(p):
+              # Use the existing UI with a fictional code only; no real credential or API.
+              go(p,'scan-pc.html'); p.locator('#adminCodeInput').fill('qa-fictional-code'); p.locator('#saveAdminCodeButton').click()
+              text(p,'#todayQueue','架空 保護者'); text(p,'#todayQueue','架空 お子さん')
+              p.reload(wait_until='domcontentloaded'); p.locator('#reloadDailyStatusButton').click(); text(p,'#todayQueue','架空 保護者')
+              save(p,'r5-scan-fictional-rows','受付PC / isolated candidate',MOCK,'#todayQueue')
+
+          def doctor_empty(p):
+              go(p,'doctor.html'); visible(p,'[data-owner-tab="status"]'); p.locator('[data-owner-tab="status"]').click(); visible(p,'#dailyStatusPanel')
+              expect(p.locator('#searchInput')).not_to_be_visible()
+              visible(p,'a.owner-menu-link[href^="./admin.html"]'); p.locator('a.owner-menu-link[href^="./admin.html"]').click(); p.wait_for_url('**/admin.html*')
+              visible(p,'#searchInput'); visible(p,'#searchButton'); save(p,'r5-admin-search-entry','患者管理 / 現行の検索導線',MOCK,'#searchInput')
+
+          def doctor_rows(c,p):
+              # Seed only an existing session key on the isolated loopback origin with a fictional credential.
+              c.add_init_script("""if(location.hostname==='127.0.0.1')sessionStorage.setItem('dproDentalAdminCode','qa-fictional-code');""")
+              go(p,'doctor.html'); p.locator('[data-owner-tab="status"]').click(); visible(p,'#dailyStatusPanel')
+              p.locator('#dailyStatusReloadButton').click(); text(p,'#dailyStatusPanel','架空 保護者'); text(p,'#dailyStatusPanel','架空 お子さん')
+              save(p,'r5-doctor-daily-status','先生用 / isolated historical-helper candidate',MOCK,'#dailyStatusPanel')
+
+          try:
+              with sync_playwright() as pw:
+                  b=pw.chromium.launch(headless=True,args=['--no-sandbox','--disable-background-networking'])
+                  for name,fn,w,h in [('member-qr-parent-child',lambda c,p:member(p),390,844),('scan-empty-noauth-events',lambda c,p:scan_empty(p),1440,1000),('scan-fictional-rows-reload',lambda c,p:scan_rows(p),1440,1000),('doctor-current-navigation-noauth',lambda c,p:doctor_empty(p),1440,1000),('doctor-fictional-daily-status',doctor_rows,1440,1000)]:
+                      c,p=ctx(b,w,h); check(name,lambda:fn(c,p)); c.close()
+                  b.close()
+          finally:
+              server.shutdown()
+              failed={t['name'] for t in tests if t['result']!='PASS'}
+              for item in screens: item['capture_test_result']='FAIL/REVIEW' if item['test'] in failed else 'PASS'
+              (OUT/'screen-manifest.json').write_text(json.dumps(screens,ensure_ascii=False,indent=2))
+              (OUT/'network-audit.json').write_text(json.dumps({'requests':requests,'blocked':blocked,'unexpected_blocked':unexpected,'page_errors':errors,'external_real_network':0,'note':'namespace loopback only; fictional browser-local GET/QR responses; expected external SDK blocked'},ensure_ascii=False,indent=2))
+              (OUT/'qa.json').write_text(json.dumps({'base_source_sha':SHA,'candidate_only':True,'tests':tests,'screens':len(screens),'blocked':len(blocked),'unexpected_blocked':len(unexpected),'page_errors':errors,'limitations':['Historical helper restoration candidate only; latest auth/security review required before merge','Existing patient management link treated as current search route; physician-specific search semantics not newly implemented','No production auth, expiry enforcement, LINE, camera, USB, real QR provider or write actions','Original R3 33/36 remains historical; no automatic release approval']},ensure_ascii=False,indent=2))
+          if len(tests)!=5 or any(t['result']!='PASS' for t in tests) or unexpected or errors: raise SystemExit('R5 focused candidate incomplete; retain HOLD')
+          PY_CAPTURE
+          python -m py_compile "$RUNNER_TEMP/central-dental-r5.py"
+      - name: Capture in network namespace, fail closed
+        shell: bash
+        run: |
+          set -euo pipefail
+          PYTHON="$(command -v python)"
+          CAPTURE_SOURCE="$GITHUB_WORKSPACE/source"
+          CAPTURE_OUT="$RUNNER_TEMP/central-dental-r5-evidence"
+          # Only loopback exists in this namespace. No routes to production.
+          sudo unshare --net -- bash -c '
+            set -euo pipefail
+            ip link set lo up
+            test "$(ip -o link show | wc -l)" -eq 1
+            test -z "$(ip route show default)"
+            test -z "$(ip -6 route show default)"
+            exec runuser -u "$1" -- env -i HOME="/home/$1" PATH="/usr/bin:/bin" PLAYWRIGHT_BROWSERS_PATH="/home/$1/.cache/ms-playwright" CAPTURE_SOURCE="$2" CAPTURE_OUT="$3" "$4" "$5"
+          ' isolated "$USER" "$CAPTURE_SOURCE" "$CAPTURE_OUT" "$PYTHON" "$RUNNER_TEMP/central-dental-r5.py"
+      - name: Upload evidence only
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: CENTRAL-DENTAL-R5-FOCUSED-RETEST
+          path: ${{ runner.temp }}/central-dental-r5-evidence/
+          if-no-files-found: error
+          retention-days: 7
